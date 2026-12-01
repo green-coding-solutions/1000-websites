@@ -22,10 +22,14 @@ startcommand = bash /tmp/repo/parrot/common/launch-browser.sh firefox /tmp/parro
 windowtitle  = Mozilla Firefox
 windowclass  = firefox
 
-# Let the browser finish starting. This is generous on purpose: it is hidden and
-# unmeasured, and every second here is a second the measured phase does not
-# spend on start-up work that leaked past the window mapping.
-wait 8
+# Let the browser finish starting. Measured on 2026-11-30 with the per-second
+# CPU time of all Firefox processes, a copy of the synced template profile
+# (common/make-synced-profile.sh) uses 1.4 s of CPU in its first second, 0.1 s
+# in the second and then 0 to 40 ms per second, the same at 3 s as at 15 s. A
+# profile from setup-profile.sh used 2.8 s in its first two seconds and 4.4 s
+# more 30 to 35 s after the start, for its Remote Settings sync. Until then
+# this wait was 8 s, set for the second kind of profile.
+wait 3
 # Click into the content area. Firefox comes up with the address bar focused, and
 # this puts the focus on the document instead, so the measured Alt+Home is a
 # navigation rather than an address-bar keystroke. It also leaves the pointer
@@ -38,5 +42,5 @@ mouseup 1
 # The trailing wait only happens because there is an event after it - replay
 # applies a `wait` to the NEXT event and drops a trailing one. `log` is that
 # event, and it doubles as the line that says the step got this far.
-wait 2
+wait 1
 log Browser ready: Firefox is up on a blank page with a cold cache

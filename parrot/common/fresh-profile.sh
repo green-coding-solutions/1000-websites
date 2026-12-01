@@ -4,13 +4,19 @@
 #   PARROT_URL=https://www.example.org/ fresh-profile.sh <profile-dir>
 #   PARROT_URL=... PARROT_COM_CONSENT=accept fresh-profile.sh <profile-dir>
 #
-# The copy is made from common/make-template-profile.sh's result, so it has
-# Consent-O-Matic with its rules, and no cookies, site storage or HTTP cache.
-# Only the home page differs between sites: visit.parrot navigates to it with
-# Alt+Home, so it is rewritten here in the profile's user.js, which Firefox
-# applies on every start.
+# The template is one of two:
 #
-# PARROT_COM_CONSENT is the answer Consent-O-Matic gives:
+#   common/make-template-profile.sh   Consent-O-Matic with its rules
+#   common/make-synced-profile.sh     no add-on, Remote Settings synced (the
+#                                     batch runs)
+#
+# Either way the copy has no cookies, site storage or HTTP cache. Only the home
+# page differs between sites: visit.parrot navigates to it with Alt+Home, so it
+# is rewritten here in the profile's user.js, which Firefox applies on every
+# start.
+#
+# PARROT_COM_CONSENT is the answer Consent-O-Matic gives, and only applies to a
+# template with Consent-O-Matic:
 #   reject (default)  every purpose denied, the add-on's own default
 #   accept            every purpose allowed
 # The add-on keeps this as consentValues in its storage.sync, which Firefox
@@ -33,9 +39,13 @@ esac
 
 rm -rf "$PROFILE"
 cp -a "$TEMPLATE" "$PROFILE"
-python3 - "$PROFILE" "$PARROT_URL" "$CONSENT" <<'PY'
+# A template without Consent-O-Matic, from make-synced-profile.sh, has no
+# add-on storage to write the answer into.
+WITH_COM=0
+[[ -f "$TEMPLATE/extensions/gdpr@cavi.au.dk.xpi" ]] && WITH_COM=1
+python3 - "$PROFILE" "$PARROT_URL" "$CONSENT" "$WITH_COM" <<'PY'
 import json, os, sqlite3, sys
-profile, url, consent = sys.argv[1:4]
+profile, url, consent, with_com = sys.argv[1:5]
 
 path = os.path.join(profile, "user.js")
 lines = open(path, encoding="utf-8").read().splitlines()
@@ -45,6 +55,9 @@ if len(hits) != 1:
     sys.exit(f"[fresh-profile] FATAL: expected one homepage pref in {path}, found {len(hits)}")
 lines[hits[0]] = f'{key} {json.dumps(url)});'
 open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+
+if with_com != "1":
+    sys.exit(0)
 
 # Written in both modes, so a profile always states its answer explicitly
 # rather than relying on the add-on's default.
@@ -59,5 +72,9 @@ con.execute("UPDATE storage_sync_data SET data = ? WHERE ext_id = 'gdpr@cavi.au.
 con.commit()
 con.close()
 PY
-printf '[fresh-profile] %s from %s, home page %s, Consent-O-Matic answers %s\n' \
-    "$PROFILE" "$TEMPLATE" "$PARROT_URL" "$CONSENT"
+if (( WITH_COM )); then
+    printf '[fresh-profile] %s from %s, home page %s, Consent-O-Matic answers %s\n' \
+        "$PROFILE" "$TEMPLATE" "$PARROT_URL" "$CONSENT"
+else
+    printf '[fresh-profile] %s from %s, home page %s, no add-on\n' "$PROFILE" "$TEMPLATE" "$PARROT_URL"
+fi

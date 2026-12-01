@@ -6,12 +6,32 @@
 #   PARROT_URL=<url> [PARROT_CLICKS=x,y;x,y PARROT_CLICK_AT=<s>] \
 #       batch-site.sh <stage> <n> <variant>
 #
-#   prepare   hidden    fresh plain profile, warmup with the same clicks
-#   start     hidden    start Firefox on about:blank
+#   begin     hidden    close the previous visit and report its RESULT note,
+#                       then a copy of the synced template profile, the warmup
+#                       with the same clicks, and Firefox started on about:blank
 #   visit     MEASURED  Alt+Home, the consent clicks, idle to 33 s
 #   shot      hidden    review screenshot
 #   scroll    MEASURED  25 wheel ticks, idle to 7 s
-#   close     hidden    quit Firefox, report the visit's RESULT note
+#   end       hidden    only after the last visit of a run: close it and report
+#                       its RESULT note
+#
+# WHY FOUR STEPS AND NOT SIX
+#
+# GMT spends 1 s between two flow steps. Until 2026-11-30 a visit had six,
+# with prepare, start and close as hidden steps of their own. Closing a visit
+# and preparing the next are now one hidden step, which saves 2 s per visit,
+# about 70 minutes per round of the Tranco list. The price is that a visit's
+# RESULT note is written in the begin step of the next visit, or in the end
+# step after the last one. The note carries the visit's own id, so readers that
+# go by the note's text are not affected.
+#
+# THE TEMPLATE PROFILE
+#
+# Every visit copies /tmp/parrot-profile-template, which
+# common/make-synced-profile.sh builds once per run as a setup-command: a plain
+# profile whose Remote Settings sync is done. A profile from setup-profile.sh
+# would download about 33 MB of certificate revocation data and other Remote
+# Settings about 30 s after its start, in the middle of the measured visit.
 #
 # <n> is the site's position in the list, <variant> what the visit does with a
 # cookie banner:
@@ -65,10 +85,13 @@ export DISPLAY="${DISPLAY:-:99}"
 REPO=/tmp/repo
 HERE="${REPO}/parrot/common"
 PROFILE=/tmp/parrot-profile-measure
+TEMPLATE="${PARROT_TEMPLATE_PROFILE:-/tmp/parrot-profile-template}"
 ID="${N}-${VARIANT}"
 STATE_DIR=/tmp/batch-site
 STATUS="${STATE_DIR}/${ID}.status"
 MACRO="${STATE_DIR}/visit-${ID}.parrot"
+# The visit that is open: begun, and not yet closed. "<id> <url>".
+OPEN="${STATE_DIR}/open"
 mkdir -p "$STATE_DIR"
 
 note() { printf '%s batch-site %s %s\n' "$(date +%s%6N)" "$ID" "$*"; }
@@ -96,6 +119,27 @@ stop_firefox() {
     pkill -KILL -f '/opt/firefox/' 2>/dev/null || true
     sleep 1
     ! pgrep -f '/opt/firefox/' >/dev/null 2>&1
+}
+
+# Close the open visit, if there is one: quit Firefox, remove its profile and
+# write its RESULT note under its own id. Runs in a subshell, so that ID,
+# STATUS and PARROT_URL are the closed visit's while it reports.
+close_open_visit() {
+    [[ -s "$OPEN" ]] || return 0
+    local open_id open_url
+    read -r open_id open_url < "$OPEN"
+    rm -f "$OPEN"
+    (
+        ID="$open_id"
+        STATUS="${STATE_DIR}/${open_id}.status"
+        stop_firefox || fail close "Firefox would not quit, even with SIGKILL"
+        rm -rf "$PROFILE"
+        if failed; then
+            note "RESULT $(cut -d' ' -f1 "$STATUS") ${open_url} $(cut -d' ' -f2- "$STATUS")"
+        else
+            note "RESULT ok ${open_url}"
+        fi
+    )
 }
 
 # The visit macro of this visit: parrot/firefox/visit.parrot with the consent
@@ -162,27 +206,33 @@ measured() {
 }
 
 case "$STAGE" in
-prepare)
+begin)
+    close_open_visit
     rm -f "$STATUS"
+    printf '%s %s\n' "$ID" "$PARROT_URL" > "$OPEN"
     note "START ${VARIANT} ${PARROT_URL}${CLICKS:+ clicks ${CLICKS} at ${CLICK_AT}s}"
     stop_firefox || fail prepare "a Firefox from the previous visit would not quit"
+    if ! failed && [[ ! -f "${TEMPLATE}/user.js" ]]; then
+        fail prepare "no template profile in ${TEMPLATE}, make-synced-profile.sh did not run"
+    fi
+    # fresh-profile.sh copies the template and sets the home page. warmup.sh
+    # makes its own copy of the same template for the warmup browser.
     if ! failed; then
-        PARROT_CONSENT=none bash "${HERE}/setup-profile.sh" firefox "$PROFILE" \
-            || fail prepare "setup-profile.sh failed"
+        PARROT_TEMPLATE_PROFILE="$TEMPLATE" bash "${HERE}/fresh-profile.sh" "$PROFILE" \
+            || fail prepare "fresh-profile.sh failed"
     fi
     if ! failed; then
         write_macro || true
     fi
     if ! failed; then
-        PARROT_CLICKS="$CLICKS" PARROT_CLICK_AT="$CLICK_AT" bash "${HERE}/warmup.sh" firefox \
+        PARROT_TEMPLATE_PROFILE="$TEMPLATE" PARROT_CLICKS="$CLICKS" PARROT_CLICK_AT="$CLICK_AT" \
+            bash "${HERE}/warmup.sh" firefox \
             || fail prepare "warmup.sh failed"
     fi
-    ;;
-
-start)
-    failed && exit 0
-    python3 /usr/local/bin/replay.py "${REPO}/parrot/firefox/start.parrot" \
-        || fail start "replay.py start.parrot exited $?"
+    if ! failed; then
+        python3 /usr/local/bin/replay.py "${REPO}/parrot/firefox/start.parrot" \
+            || fail start "replay.py start.parrot exited $?"
+    fi
     ;;
 
 visit)
@@ -202,14 +252,8 @@ scroll)
     measured scroll "${REPO}/parrot/firefox/scroll.parrot"
     ;;
 
-close)
-    stop_firefox || fail close "Firefox would not quit, even with SIGKILL"
-    rm -rf "$PROFILE"
-    if failed; then
-        note "RESULT $(cut -d' ' -f1 "$STATUS") ${PARROT_URL} $(cut -d' ' -f2- "$STATUS")"
-    else
-        note "RESULT ok ${PARROT_URL}"
-    fi
+end)
+    close_open_visit
     ;;
 
 *)

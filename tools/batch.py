@@ -5,10 +5,12 @@ A single-site run spends about 4 minutes on GMT's own work (baseline, install,
 boot, idle) and on the cluster's cooldown for 40 s of measured phases. Measured
 on machine 15 in October 2026: 60 s baseline, 44 s install, 18 s boot, 60 s
 idle and 80 s of flow per site, about 5.5 minutes per site and scenario. A batch
-pays the fixed part once and then runs each visit in about 80 s (measured on
-machine 15 on 2026-11-25): about 21 s for a fresh profile and the cache warmup,
+pays the fixed part once and then runs each visit. A visit took 80 s on
+machine 15 in November 2026 (21 s for a fresh profile and the cache warmup,
 12 s to start Firefox, the measured 33 s visit and 7 s scroll, a screenshot,
-quitting Firefox, and GMT's 1 s between phases.
+quitting Firefox, and GMT's 1 s between six flow steps). Since 2026-11-30 a
+visit has four flow steps and starts Firefox from a synced template profile
+in about 6 s, which should bring it to about 72 s. Measure it again.
 
     # every site of the list, with the consent clicks banner-scan found
     tools/batch.py generate sites_tranco_top1000.txt --name tranco1000 \\
@@ -33,17 +35,26 @@ VISITS. Firefox runs without any consent add-on. Every site gets a visit
 banner-scan/find-clicks.py could answer also gets a visit "accept", and a visit
 "reject" if it found a verified reject path. Those visits click the buttons
 with Parrot, at the same time after the navigation for both, so the two can be
-compared. The visits of one site run back to back, in an order that rotates
+compared. tools/click-overrides.csv drops the click visits of sites whose
+banner the measuring machine does not get. The visits of one site run back to back, in an order that rotates
 with the site's position, so that no variant is always first.
 
-Each visit gets six flow steps, all through parrot/common/batch-site.sh:
+Each visit gets four flow steps, all through parrot/common/batch-site.sh, and
+the last visit of a batch one more:
 
-    NNNN <host> <variant> prepare   hidden    plain profile, warmup with the clicks
-    NNNN <host> <variant> start     hidden    start Firefox on about:blank
+    NNNN <host> <variant> begin     hidden    close the previous visit and report
+                                              its RESULT note, copy the synced
+                                              template profile, warmup with the
+                                              clicks, start Firefox on about:blank
     NNNN <host> <variant> visit     MEASURED  Alt+Home, the clicks, idle to 33 s
     NNNN <host> <variant> shot      hidden    review screenshot and upload
     NNNN <host> <variant> scroll    MEASURED  25 wheel ticks, idle to 7 s
-    NNNN <host> <variant> close     hidden    quit Firefox, report the RESULT note
+    NNNN <host> <variant> end       hidden    last visit only: close it and report
+                                              its RESULT note
+
+The template profile is built once per run by a setup-command,
+parrot/common/make-synced-profile.sh: a plain Firefox profile whose Remote
+Settings sync (about 33 MB) has finished, so that no visit contains it.
 
 A visit that fails never fails the run. Its RESULT note says so, see
 batch-site.sh, and its measured phases are then an idle machine.
@@ -74,7 +85,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BATCH_DIR = REPO_ROOT / 'parrot' / 'batches'
 DEFAULT_MACHINE_ID = 15
 DEFAULT_VISITS = 75
-SECONDS_PER_VISIT = 80
+SECONDS_PER_VISIT = 72
 
 # When the clicks happen, in seconds after the navigation. The same for the
 # accept and the reject visit of a site, so the two are comparable. At least
@@ -89,13 +100,13 @@ CLICKS_OK = re.compile(r'^\d+,\d+(;\d+,\d+){0,2}$')
 
 STAGES = [
     # (stage, hidden)
-    ('prepare', True),
-    ('start', True),
+    ('begin', True),
     ('visit', False),
     ('shot', True),
     ('scroll', False),
-    ('close', True),
 ]
+# After the last visit of a batch, to close it and report its RESULT note.
+LAST_STAGE = ('end', True)
 
 
 def q(value):
@@ -128,9 +139,24 @@ def read_clicks(path):
     return rows
 
 
-def plan_site(position, url, clicks):
+def read_click_overrides(path):
+    """host -> (variants to drop, reason), from tools/click-overrides.csv."""
+    out = {}
+    if not path or not Path(path).is_file():
+        return out
+    with open(path, newline='', encoding='utf-8') as f:
+        for row in csv.DictReader(line for line in f if not line.lstrip().startswith('#')):
+            drop = {v.strip() for v in row['drop'].split(';') if v.strip()}
+            if not drop or drop - {'accept', 'reject'}:
+                sys.exit(f'{path}: {row["host"]}: drop must be accept, reject or accept;reject')
+            out[row['host'].strip().lower()] = (drop, row.get('reason', '').strip())
+    return out
+
+
+def plan_site(position, url, clicks, overrides=None):
     """The visits of one site: a list of (variant, clicks, click_at)."""
     row = clicks.get(url) if clicks else None
+    drop = (overrides or {}).get(host_of(url), (set(), ''))[0]
     visits = [('none', '', None)]
     if row and row.get('banner') == 'yes':
         appears = float(row['banner_appears_s'] or 0)
@@ -148,7 +174,7 @@ def plan_site(position, url, clicks):
         for variant, looks in (('accept', ['A banner']),
                                ('reject', ['B banner'] + (['B after reject'] if multi else []))):
             coords = row.get(f'{variant}_clicks', '')
-            if any(look in mismatch for look in looks):
+            if any(look in mismatch for look in looks) or variant in drop:
                 continue
             if row.get(variant) == 'verified' and coords:
                 if not CLICKS_OK.match(coords):
@@ -217,17 +243,22 @@ def render(batch_name, index, count, sites, source):
     w('      # found the coordinates in the same 1440x900 window at 0,0.')
     w('      - command: bash /tmp/repo/parrot/common/pin-windows.sh Navigator 1440 900')
     w('      - command: bash /usr/local/bin/entrypoint.sh')
+    w('      # Once per run, before the idle phase: the profile every visit copies,')
+    w('      # with Firefox\'s Remote Settings sync done. It fails the run if the')
+    w('      # sync does not finish.')
+    w('      - command: bash /tmp/repo/parrot/common/make-synced-profile.sh')
     w('')
     w('flow:')
-    for n, url, visits in sites:
+    for i, (n, url, visits) in enumerate(sites):
         host = host_of(url)
         w('')
         w(f'  # {n}: {url}, visits: {", ".join(v for v, _, _ in visits)}')
-        for variant, coords, click_at in visits:
+        for j, (variant, coords, click_at) in enumerate(visits):
             env = f'PARROT_URL={shlex.quote(url)}'
             if coords:
                 env += f' PARROT_CLICKS={shlex.quote(coords)} PARROT_CLICK_AT={click_at}'
-            for stage, hidden in STAGES:
+            last = i == len(sites) - 1 and j == len(visits) - 1
+            for stage, hidden in STAGES + ([LAST_STAGE] if last else []):
                 name = f'{n:04d} {host} {variant} {stage}'
                 if not FLOW_NAME_OK.match(name):
                     raise ValueError(f'flow name GMT would reject: {name!r}')
@@ -260,13 +291,17 @@ def cmd_generate(args):
     if not re.match(r'^[a-z0-9][a-z0-9-]*$', args.name):
         sys.exit('--name must be lower case letters, digits and dashes')
     clicks = read_clicks(args.clicks) if args.clicks else {}
+    overrides = read_click_overrides(args.click_overrides) if args.clicks else {}
+    unknown = set(overrides) - set(seen)
+    if unknown and not args.limit:
+        print(f'{args.click_overrides}: not in the list: {", ".join(sorted(unknown))}', file=sys.stderr)
     if args.clicks:
         missing = [u for u in urls if u not in clicks]
         if missing:
             print(f'{len(missing)} sites are not in {args.clicks} and get only the visit "none", '
                   f'e.g. {missing[0]}', file=sys.stderr)
 
-    sites = [(position, url, plan_site(position, url, clicks)) for position, url in enumerate(urls, 1)]
+    sites = [(position, url, plan_site(position, url, clicks, overrides)) for position, url in enumerate(urls, 1)]
     batches, current = [], []
     for site in sites:
         if current and sum(len(v) for _, _, v in current) + len(site[2]) > args.visits:
@@ -440,6 +475,9 @@ def main():
     g.add_argument('--name', required=True, help='batch name, used in file and run names')
     g.add_argument('--clicks', help="banner-scan/find-clicks.py's clicks.csv: sites with verified consent "
                                     'clicks also get the visits accept and reject')
+    g.add_argument('--click-overrides', default=str(REPO_ROOT / 'tools' / 'click-overrides.csv'),
+                   help='hosts whose accept or reject visit is dropped although the clicks were verified '
+                        '(default %(default)s)')
     g.add_argument('--visits', type=int, default=DEFAULT_VISITS,
                    help=f'most visits per run, whole sites only (default {DEFAULT_VISITS})')
     g.add_argument('--limit', type=int, help='only the first N sites of the list')

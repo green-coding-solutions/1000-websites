@@ -206,6 +206,19 @@ prefs = [
     # banner-scan/find-clicks.py on 19 of the 1000 sites. With this pref
     # EncryptedMediaParent.sys.mjs of Firefox 155 shows no EME bar at all.
     ("browser.eme.ui.enabled",                          False),
+    # Permission prompts and the downloads panel. The screenshot review of
+    # 2026-11-30 found the prompt "Allow www.ups.com to access your
+    # location?" under the address bar in every visit of ups.com, the same
+    # on globo.com and amap.com, and the downloads panel open on dcinside.com
+    # after the page started a download by itself. The value 2 answers a
+    # permission request with "block" without asking, as a visitor who once
+    # chose "always block" would see it.
+    ("permissions.default.geo",                         2),
+    ("permissions.default.camera",                      2),
+    ("permissions.default.microphone",                  2),
+    ("permissions.default.xr",                          2),
+    ("permissions.default.desktop-notification",        2),
+    ("browser.download.alwaysOpenPanel",                False),
 ]
 
 # Add-ons dropped into <profile>/extensions/ are in the profile scope, which

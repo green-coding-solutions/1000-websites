@@ -1,0 +1,25 @@
+# Sites whose accept or reject visit tools/batch.py leaves out although
+# banner-scan/find-clicks.py verified the clicks. Matched against the host of
+# the listed URL. drop is accept, reject or accept;reject.
+#
+# The click finder runs on a desktop in Germany (AS3320). On cluster machine 15
+# these sites showed no consent banner in any visit without clicks, in the
+# batches of 2026-11-26 to 2026-11-29. A replayed click then lands on the page
+# itself: on espn.com, nationalgeographic.com, nike.com, washingtonpost.com
+# and clarin.com it opened an article or a product page. Most of them decide
+# by geolocation (OneTrust, Google Funding Choices), so the cluster's address
+# is likely placed outside the EEA by them. The review is in
+# banner-scan/results/screenshot-review-20261130/findings.csv (not committed).
+host,drop,reason
+www.pinterest.com,accept;reject,No consent banner in any none visit on machine 15
+www.f5.com,accept;reject,No TrustArc banner in any none visit on machine 15
+www.espn.com,accept;reject,No banner in any none visit on machine 15. The accept click opened an article
+www.washingtonpost.com,accept;reject,No banner in any none visit on machine 15. The accept click opened /ripple/
+www.nike.com,accept;reject,No banner in any none visit on machine 15. The accept click opened the Black Friday listing
+www.zoho.com,accept;reject,No banner in any none visit on machine 15
+www.nationalgeographic.com,accept;reject,No banner in the none visit on machine 15. The accept click opened an article
+www.clarin.com,accept;reject,Only Google's small notice on machine 15 and not the consent dialog. Both clicks opened articles
+ecnavi.jp,accept;reject,Only Google's small notice on machine 15 and not the consent dialog
+www.wunderground.com,accept;reject,No Sourcepoint dialog in the none visit on machine 15
+www.mixcloud.com,accept;reject,No consent banner in the none visit on machine 15. Only the sign-up modal
+www.palmplaystore.com,accept;reject,The consent dialog in one round and only Google's small notice in the other. The reject click opened an app page

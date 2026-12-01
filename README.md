@@ -360,12 +360,15 @@ The single-site scenarios above spend most of a run on GMT itself. On machine
 cluster's cooldown. 208 sites in both scenarios took a month of queue.
 
 A batch run measures many visits one after the other in one GMT run, so the
-baseline, installation, boot and idle are paid once per batch. A visit takes
-80 s on machine 15: a fresh profile and the 20 s cache warmup, starting
-Firefox, the measured 33 s visit and 7 s scroll, a screenshot and quitting
-Firefox. The first trial batch, 50 sites on 2026-11-25, took 70 minutes, and
-every one of its visit and scroll phases lasted 33.07 to 33.08 s and 7.07 to
-7.09 s.
+baseline, installation, boot and idle are paid once per batch. A visit took
+80 s on machine 15 in November 2026: a fresh profile and the 20 s cache
+warmup, starting Firefox, the measured 33 s visit and 7 s scroll, a screenshot
+and quitting Firefox. The first trial batch, 50 sites on 2026-11-25, took 70
+minutes, and every one of its visit and scroll phases lasted 33.07 to 33.08 s
+and 7.07 to 7.09 s. Since December the hidden steps before a visit are one
+step, each visit copies a template profile whose Firefox Remote Settings sync
+(about 33 MB) is done once per run, and a visit takes about 72 s, see
+`tools/batch.py`.
 
 ```bash
 # find and verify the consent clicks of every site (about 3 h locally)
@@ -508,7 +511,12 @@ remeasurement. See `screenshot-server/README.md`.
 the bot-wall check and are not adult sites. Its header has the rule, the counts
 and the command that rebuilds it. `sites_tranco_candidates.csv` records the
 decision for every candidate, and the sites after the 1000th are the reserve.
-`tools/build-site-list.py` builds both.
+`tools/build-site-list.py` builds both. Sites that the cluster runs could not
+measure (proxy errors, bot walls, country blocks, non-sites, second domains of
+one site) are in `tools/measure-overrides.csv` with the evidence, and
+`tools/build-site-list.py refill` takes them out and refills the list from the
+reserve without new downloads. `tools/click-overrides.csv` drops the click
+visits of sites whose banner the cluster never got.
 
 ## Layout
 
