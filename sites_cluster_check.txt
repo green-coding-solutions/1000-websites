@@ -1,0 +1,77 @@
+# Cluster check before the December rerun of the Tranco top 1000 (2026-12-01).
+# One round on machine 15 with the synced template profile. It holds
+#   2 geo probes: which country the CMPs place the cluster in
+#   30 sites new in sites_tranco_top1000.txt after the refill
+#   20 sites that failed in one round of the November batches
+#   18 sites with a new or fixed click path in sites_tranco_clicks.csv
+# The probes are not in the click list and get only the visit "none".
+https://www.cloudflare.com/cdn-cgi/trace
+https://geolocation.onetrust.com/cookieconsentpub/v1/geo/location
+https://www.facebook.com/
+https://www.instagram.com/
+https://vimeo.com/
+https://ubuntu.com/
+https://www.roku.com/
+https://www.twitch.tv/
+https://www.nature.com/
+https://www.gov.uk/
+https://www.weibo.com/
+https://www.nvidia.com/de-de/
+https://claude.ai/login
+https://www.taobao.com/
+https://www.163.com/
+https://www.dailymail.com/home/index.html
+https://www.target.com/
+https://www.sagepub.com/
+https://www.iso.org/home.html
+https://www.accuweather.com/
+https://www.jotform.com/
+https://www.redhat.com/en
+https://www.palmplaystore.com/
+https://www.kleinanzeigen.de/
+https://www.seznam.cz/
+https://www.worldbank.org/ext/en/home
+https://www.ox.ac.uk/
+https://www.healthline.com/
+https://as.com/
+https://www.douyin.com/
+https://www.cricinfo.com/
+https://www.ebay.it/
+https://www.bilibili.tv/
+https://www.makemytrip.com/
+https://www.cdiscount.com/
+https://funpay.com/en/
+https://www.uidai.gov.in/hi
+https://www.psychologytoday.com/us
+https://www.vmware.com/
+https://www.usgs.gov/
+https://www.ionos.de/
+https://www.broadcom.com/
+https://fliphtml5.com/
+https://www.libero.it/
+https://www.hoyoverse.com/
+https://www.bigcartel.com/
+https://badoo.com/
+https://www.namepros.com/
+https://www.schwab.com/
+https://www.shorturl.at/
+https://www.java.com/en/
+https://www.trustindex.io/
+https://hh.ru/
+https://pypi.org/
+https://www.orange.fr/portail
+https://www.meituan.com/
+https://www.colorado.edu/
+https://www.inmotionhosting.com/?currency=EUR
+https://www.1688.com/
+https://www.dondominio.com/en/
+https://www.ynet.co.il/home/0,7340,L-8,00.html
+https://www.oricon.co.jp/
+https://www.vox.com/
+https://laravel.com/
+https://www.eleconomista.es/
+https://en.zalando.de/?_rfl=de
+https://www.unc.edu/
+https://cursor.com/
+https://moodle.com/
+https://www.istockphoto.com/de
