@@ -32,6 +32,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import select
 import shutil
 import socket
@@ -58,9 +59,28 @@ def read(name):
         return f.read()
 
 
-DETECT_SRC = read('detect.js') + '\nreturn detectBanner();'
+DETECT_SRC = read('detect.js') + '\nreturn detectBanner(arguments[0]);'
 BUTTONS_SRC = read('buttons.js') + '\nreturn findButtons(arguments[0]);'
 FRAMEHITS_SRC = read('buttons.js') + '\nreturn frameHits(arguments[0], arguments[1]);'
+# The IAB TCF ping has to run in the page's own scope: detect.js runs in the
+# system sandbox, whose callbacks the page cannot call.
+TCF_SRC = '''
+if (typeof window.__tcfapi !== 'function') return null;
+return new Promise(resolve => {
+  let done = false;
+  const finish = v => { if (!done) { done = true; resolve(v); } };
+  try {
+    window.__tcfapi('ping', 2, p => finish(p ? { cmpLoaded: p.cmpLoaded, cmpStatus: p.cmpStatus,
+      displayStatus: p.displayStatus, cmpId: p.cmpId } : { empty: true }));
+  } catch (e) { finish({ error: String(e).slice(0, 100) }); }
+  setTimeout(() => finish({ timeout: true }), 1500);
+});
+'''
+# detect.js and buttons.js run in Marionette's system sandbox. Only there
+# does openOrClosedShadowRoot reach into closed shadow roots, and vimeo.com's
+# Transcend banner, with its buttons, is in one. The page's globals are
+# behind window.wrappedJSObject there, which detect.js knows.
+SANDBOX = 'system'
 
 BANNER_WAIT = 15.0      # seconds from the start of the navigation
 LOAD_TIMEOUT = 30.0     # the longest wait for a page that is still loading and blank
@@ -72,6 +92,7 @@ AFTER_FINAL = 3.0       # after an accept, reject or save click
 # after its clicks.
 HOLD_CHECK = 8.0
 AFTER_STEP = 2.0        # after a settings click
+BOT_WALL_PAUSE = 30.0
 MAX_REJECT_CLICKS = 3
 MAX_ACCEPT_CLICKS = 2
 FRAME_MIN_PCT = 3.0     # frames that are not marked as consent frames must be this big
@@ -205,6 +226,38 @@ def site_of(url):
     return '.'.join(parts[-2:])
 
 
+# Consent pages that a site sends the visitor to and back from after a choice
+# (consent.yahoo.com for att.net, consent.google.com). A click there may
+# navigate, a click on the site's own page may not.
+CONSENT_PAGE = re.compile(r'^(consent|myprivacy|guce|privacy|cmp)\.|/(zustimmung|consent|privacy-gate|cookiewall|cookie-wall|'
+                          r'gdpr|consent-wall)(/|$)', re.I)
+
+
+def page_key(url):
+    """Host without www and path without the trailing slash: a URL that
+    differs only in its query or fragment is the same page."""
+    parts = urlsplit(url or '')
+    host = (parts.hostname or '').lower()
+    if host.startswith('www.'):
+        host = host[4:]
+    return host + (parts.path.rstrip('/') or '/')
+
+
+def navigated(before, after, title_before=None, title_after=None):
+    """The click left the page: another path, or another host, and another
+    title, and the page before was not a consent page. ok.ru reloads its home
+    page as /dk?st.cmd=anonymMain after a choice, with the same title. dailymail.co.uk's "Reject and Purchase"
+    goes to offers.dailymail.co.uk, lefigaro.fr's "Continuer sans accepter"
+    to abonnement.lefigaro.fr, and on espn.com a click where the banner was
+    not opened an article."""
+    if not before or not after or page_key(before) == page_key(after):
+        return False
+    if title_before is not None and title_before == title_after:
+        return False
+    parts = urlsplit(before)
+    return not CONSENT_PAGE.search((parts.hostname or '') + parts.path)
+
+
 class Browser:
     """One Firefox with a fresh plain profile, driven through Marionette."""
 
@@ -237,8 +290,11 @@ class Browser:
     def top(self):
         self.mn.call('WebDriver:SwitchToFrame', {'id': None}, timeout=10)
 
-    def js(self, script, args=None, timeout=15):
-        return self.mn.call('WebDriver:ExecuteScript', {'script': script, 'args': args or []}, timeout=timeout)['value']
+    def js(self, script, args=None, timeout=15, sandbox=SANDBOX):
+        params = {'script': script, 'args': args or []}
+        if sandbox:
+            params['sandbox'] = sandbox
+        return self.mn.call('WebDriver:ExecuteScript', params, timeout=timeout)['value']
 
     def quit(self):
         if self.mn:
@@ -256,19 +312,39 @@ class Browser:
 def detect(b):
     try:
         b.top()
-        return b.js(DETECT_SRC, timeout=20) or {}
+        try:
+            tcf = b.js(TCF_SRC, timeout=10, sandbox=None)
+        except (MarionetteError, OSError):
+            tcf = None
+        return b.js(DETECT_SRC, [{'tcf': tcf}], timeout=30) or {}
     except (MarionetteError, OSError) as e:
         return {'verdict': 'error', 'evidence': [f'detect: {e}']}
+
+
+def top_buttons(b):
+    """Accept and reject buttons of a consent UI in the top document, or [].
+
+    The detector misses consent UIs that are neither fixed nor a known CMP
+    nor a dialog, such as gov.uk's banner in the flow at the top of the
+    page. When buttons.js finds an accept or a reject button in a container
+    with consent wording, on top and inside the viewport, there is a banner.
+    """
+    try:
+        b.top()
+        res = b.js(BUTTONS_SRC, [{}], timeout=30) or {}
+    except (MarionetteError, OSError):
+        return []
+    return [c for c in res.get('candidates', []) if c['kind'] in ('accept', 'reject')]
 
 
 def locate(b, correction):
     """All candidates of the page and its frames, with screen coordinates."""
     b.top()
-    top = b.js(BUTTONS_SRC, [{}], timeout=20)
+    top = b.js(BUTTONS_SRC, [{}], timeout=30)
     base = top['inner_screen']
-    res = {'url': top['url'], 'inner_screen': base, 'viewport': top['viewport'], 'dpr': top['dpr'],
+    res = {'url': top['url'], 'title': top.get('title', ''), 'inner_screen': base, 'viewport': top['viewport'], 'dpr': top['dpr'],
            'scroll_locked': top['scroll_locked'], 'cover_pct': top['cover_pct'], 'cands': [],
-           'containers': [], 'holders': set(), 'toggles': {'total': 0, 'on': 0, 'on_labels': []},
+           'containers': [], 'holders': set(), 'toggles': {'total': 0, 'on': 0, 'on_consent': 0, 'on_labels': []},
            'price_offer': {}, 'offscreen': 0, 'notes': []}
 
     def add(info, path, off, frame_holder):
@@ -287,6 +363,7 @@ def locate(b, correction):
         t = info['toggles']
         res['toggles']['total'] += t['total']
         res['toggles']['on'] += t['on']
+        res['toggles']['on_consent'] += t.get('on_consent', 0)
         res['toggles']['on_labels'] += t['on_labels']
         if info.get('price_offer'):
             res['price_offer'][frame_holder or 'top'] = info['price_offer']
@@ -309,7 +386,7 @@ def locate(b, correction):
                 continue
             sub = None
             try:
-                sub = b.js(BUTTONS_SRC, [{'consentFrame': consent, 'inFrame': True}], timeout=15)
+                sub = b.js(BUTTONS_SRC, [{'consentFrame': consent, 'inFrame': True}], timeout=30)
             except (MarionetteError, OSError) as e:
                 res['notes'].append(f'buttons.js in {label[:40]}: {e}')
             foff = (off[0] + f['offset'][0], off[1] + f['offset'][1])
@@ -378,7 +455,10 @@ def per_item(loc):
     for c in loc['cands']:
         key = (c['holder'], c['kind'], c['label'].lower())
         seen[key] = seen.get(key, 0) + 1
-    return {k for k, n in seen.items() if n > 1}
+    # Two of a kind are one button twice: ionos.de has "Akzeptieren" and
+    # "Ablehnen" as buttons and once more as links in its text. A privacy
+    # manager lists more purposes than that.
+    return {k for k, n in seen.items() if n > 2}
 
 
 def choose(loc, mode, kinds, clicked):
@@ -392,8 +472,17 @@ def choose(loc, mode, kinds, clicked):
         acc = fresh('accept')
         return acc[0] if acc else None
     rej = fresh('reject')
+    # Withdrawing consent refuses only inside a settings layer. Elsewhere it
+    # is the floating button that opens the banner again (roku.com).
+    if not rej and 'settings' in kinds:
+        rej = fresh('revoke')
     t = loc['toggles']
     sav = fresh('save') if ('settings' in kinds or 'reject' in kinds or (t['total'] and not t['on'])) else []
+    # A save with consent toggles on keeps that consent (fliphtml5.com's
+    # Cookiebot layer has all categories on). Legitimate interest toggles,
+    # which TCF layers switch on by default, do not count.
+    if t.get('on_consent'):
+        sav = []
     # A "Deny all" in a settings layer often only sets the toggles, and the
     # choice still has to be saved (corriere.it). After a reject that left the
     # UI open, save comes first.
@@ -430,7 +519,18 @@ def look(b, correction, sites):
         st['url'] = b.mn.call('WebDriver:GetCurrentURL', timeout=10)['value']
         st['away'] = site_of(st['url']) not in sites
         st['det'] = detect(b)
-        st['loc'] = locate(b, correction)
+        # buttons.js returns null while the document is being replaced, and
+        # locate() then fails with a TypeError (nvidia.com/de-de after its
+        # reject click). Look again a little later.
+        for attempt in range(3):
+            try:
+                st['loc'] = locate(b, correction)
+                break
+            except TypeError:
+                if attempt == 2:
+                    raise
+                time.sleep(1.5)
+                st['det'] = detect(b)
     except (MarionetteError, OSError, KeyError, TypeError) as e:
         st['error'] = f'{type(e).__name__}: {e}'[:200]
     return st
@@ -463,12 +563,17 @@ def run_path(b, loc, mode, correction, sites, shot_dir, deadline, ev):
             break
         pick = choose(loc, mode, kinds, clicked)
         if not pick:
+            t = loc['toggles']
+            if mode == 'reject' and t.get('on_consent') and any(c['kind'] == 'save' for c in loc['cands']):
+                ev.append(f"reject: no save, {t['on_consent']} consent toggles are on "
+                          f"({', '.join(t['on_labels'][:3])})")
             break
         pick, _ = stable_pick(b, pick, correction)
         if mode == 'reject' and pick['kind'] == 'save':
             t = loc['toggles']
             ev.append(f"reject: {t['on']} of {t['total']} toggles on before save"
                       + (f" ({', '.join(t['on_labels'][:3])})" if t['on'] else ''))
+        before_url, before_title = loc.get('url', ''), loc.get('title')
         at = xclick(pick['sx'], pick['sy'])
         if at != (pick['sx'], pick['sy']):
             ev.append(f'{mode}: pointer at {at}, wanted {pick["sx"]},{pick["sy"]}')
@@ -486,6 +591,10 @@ def run_path(b, loc, mode, correction, sites, shot_dir, deadline, ev):
         if st['popup'] or st['away']:
             ev.append(f'{mode}: click on "{pick["label"]}" ' + ('opened a new window' if st['popup']
                                                                else f'left the site for {st["url"][:80]}'))
+            status = 'failed'
+            break
+        if navigated(before_url, st['url'], before_title, (st.get('loc') or {}).get('title')):
+            ev.append(f'{mode}: click on "{pick["label"]}" went to another page, {st["url"][:100]}')
             status = 'failed'
             break
         if settled(st, pick['holder']):
@@ -527,7 +636,8 @@ def hold_check(b, st, mode, correction, sites, ev):
     st2 = look(b, correction, sites)
     if st2['error'] or not st2.get('loc'):
         return 'verified', st
-    if st2['popup'] or st2['away']:
+    if st2['popup'] or st2['away'] or navigated(st['url'], st2['url'], st['loc'].get('title'),
+                                                 (st2.get('loc') or {}).get('title')):
         ev.append(f'{mode}: {HOLD_CHECK:.0f} s later the browser ' +
                   ('had a new window' if st2['popup'] else f'was on {st2["url"][:80]}'))
         return 'failed', st2
@@ -558,6 +668,14 @@ def wait_for_banner(b, url, deadline):
         if det.get('verdict') == 'banner':
             seen = round(tick - t0, 1)
             break
+        if det.get('verdict') in ('none', 'unsure'):
+            found = top_buttons(b)
+            if found:
+                seen = round(tick - t0, 1)
+                last = dict(det, verdict='banner', evidence=[
+                    f"detector says {det.get('verdict')}, but buttons.js found a consent UI with "
+                    + ', '.join(f'"{c["label"]}"' for c in found[:3])] + list(det.get('evidence') or [])[:3])
+                break
         # A page that has not finished loading and shows nothing yet gets
         # until the page load timeout. amazon.de was still blank at 15 s.
         waiting = BANNER_WAIT
@@ -603,12 +721,25 @@ def visit_site(url, correction, deadline):
     try:
         b = Browser(url, 'a', deadline)
         seen, det, polls, load_s = wait_for_banner(b, url, deadline)
+        # Some sites show their banner only on some visits (autodesk.com,
+        # barnesandnoble.com and jotform.com each skipped it once in a test
+        # run of 2026-12-01). A visit A that sees nothing is tried once more.
+        # A page still blank when the load timed out gets the same
+        # (ubuntu.com, 30 s to load in one visit and 2 s in the next).
+        blank = det.get('verdict') == 'unsure' and 'page looks blank' in (det.get('evidence') or [])
+        if seen is None and (det.get('verdict') == 'none' or blank) and time.monotonic() < deadline - 120:
+            ev.append('A: no banner, trying visit A again')
+            b.quit()
+            b = Browser(url, 'a', deadline)
+            seen, det, polls, load_s = wait_for_banner(b, url, deadline)
         out['timing']['a_load_s'] = load_s
         out['detect']['a'] = {k: det.get(k) for k in ('verdict', 'evidence', 'cmps', 'scroll_locked', 'viewport')}
         out['final_url'], out['title'] = det.get('url', ''), det.get('title', '')
         out['cmps'] = ';'.join(det.get('cmps') or [])
         if seen is not None:
             out['banner'], out['banner_appears_s'] = 'yes', seen
+            if (det.get('evidence') or [''])[0].startswith('detector says'):
+                ev.append('A: ' + det['evidence'][0])
             time.sleep(SETTLE)
         else:
             out['banner'] = 'unsure' if det.get('verdict') == 'unsure' else 'no'
@@ -646,6 +777,12 @@ def visit_site(url, correction, deadline):
         else:
             status, clicks, labels, kinds, st = run_path(b, loc, 'accept', correction, sites, WORK, deadline, ev)
             out['accept'] = status
+            # The detector missed a consent UI in a frame (as.com's pay-or-
+            # consent wall), but an accept click on it is verified, so there
+            # is one. tools/batch.py measures only banner == 'yes'.
+            if status == 'verified' and out['banner'] == 'unsure':
+                out['banner'] = 'yes'
+                ev.append('banner: the detector was unsure, the accept click on the consent UI is verified')
             out['accept_clicks'] = ';'.join(f'{x},{y}' for x, y in clicks)
             out['accept_labels'] = ' | '.join(labels)
             if st and st['loc']:
@@ -695,6 +832,11 @@ def visit_site(url, correction, deadline):
             ev.append('B: no consent buttons, trying visit B again')
             b.quit()
             b = None
+            # paypal.com answers the second load from this address with a
+            # captcha. A pause lets some of these walls go.
+            if any('bot wall' in e for e in (det.get('evidence') or [])) and time.monotonic() < deadline - 90:
+                ev.append(f'B: bot wall, waiting {BOT_WALL_PAUSE:.0f} s')
+                time.sleep(BOT_WALL_PAUSE)
         note_geometry(loc, 'B banner')
         out['candidates']['b'] = cand_summary(loc)
         for n in loc['notes'][:3]:

@@ -30,7 +30,14 @@
 // broken. It is "none" only when neither holds. "none" is meant to be
 // trustworthy, so doubtful cases go to "unsure" and not to "none".
 
-async function detectBanner() {
+async function detectBanner(opts) {
+  opts = opts || {};
+  // clicks.py runs this in Marionette's system sandbox. There the page's own
+  // globals are behind window.wrappedJSObject, and openOrClosedShadowRoot
+  // opens closed shadow roots too (vimeo.com's Transcend banner lives in one).
+  // In the page's own scope (worker.py) both fall back to the usual.
+  const PAGE = window.wrappedJSObject || window;
+  function SR(el) { return el.openOrClosedShadowRoot || el.shadowRoot; }
   const VW = window.innerWidth;
   const VH = window.innerHeight;
   const out = {
@@ -40,6 +47,7 @@ async function detectBanner() {
     cmps: [],            // CMPs whose globals or markup are present
     cmp_visible: [],     // known CMP banner elements visible and on top
     overlays: [],        // fixed or sticky things that win grid points
+    dialogs: [],         // open dialogs on top with consent wording
     inline: [],          // in-flow consent notices in the viewport
     tcf: null,
     consent_url: false,
@@ -126,8 +134,8 @@ async function detectBanner() {
   }
   function hitAt(x, y) {
     let el = document.elementFromPoint(x, y);
-    while (el && el.shadowRoot) {
-      const inner = el.shadowRoot.elementFromPoint(x, y);
+    while (el && SR(el)) {
+      const inner = SR(el).elementFromPoint(x, y);
       if (!inner || inner === el) break;
       el = inner;
     }
@@ -185,8 +193,8 @@ async function detectBanner() {
         }
         // A shadow host shows its shadow tree, and its own children only
         // through the slots in there.
-        if (node.shadowRoot) {
-          walk(node.shadowRoot);
+        if (SR(node)) {
+          walk(SR(node));
           return;
         }
         // A slot shows what is assigned to it, not its own children.
@@ -209,7 +217,7 @@ async function detectBanner() {
     root = root || document;
     try { acc.push(...root.querySelectorAll(selector)); } catch (e) { return acc; }
     for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) deepQueryAll(selector, el.shadowRoot, acc);
+      if (SR(el)) deepQueryAll(selector, SR(el), acc);
     }
     return acc;
   }
@@ -272,10 +280,13 @@ async function detectBanner() {
     ['DPG Media', [], '#pg-host-shadow-root, #pg-root', '#pg-host-shadow-root, #pg-root'],
     ['LiveRamp', ['__lxG__consent__v2', 'faktor'], '#_lr_cmp, [class*="faktor"]', ''],
     ['Contentpass', ['contentpass'], '[id*="contentpass"]', ''],
+    // Transcend puts its banner into a closed shadow root on a fixed host
+    // (vimeo.com). Its host stays after a choice, without a box.
+    ['Transcend', ['transcend', 'airgap'], '#transcend-consent-manager', '#transcend-consent-manager'],
   ];
   const known = [];
   for (const [name, globals, markers, banners] of CMPS) {
-    let present = globals.some(g => { try { return window[g] !== undefined; } catch (e) { return false; } });
+    let present = globals.some(g => { try { return PAGE[g] !== undefined; } catch (e) { return false; } });
     const markerEls = markers ? deepQueryAll(markers) : [];
     if (markerEls.length) present = true;
     if (!present) continue;
@@ -285,9 +296,9 @@ async function detectBanner() {
       known.push([name, el]);
     }
   }
-  if (typeof window.__tcfapi === 'function') out.cmps.push('IAB TCF v2 (__tcfapi)');
-  if (typeof window.__gpp === 'function') out.cmps.push('IAB GPP (__gpp)');
-  if (typeof window.__uspapi === 'function') out.cmps.push('IAB USP (__uspapi)');
+  if (typeof PAGE.__tcfapi === 'function') out.cmps.push('IAB TCF v2 (__tcfapi)');
+  if (typeof PAGE.__gpp === 'function') out.cmps.push('IAB GPP (__gpp)');
+  if (typeof PAGE.__uspapi === 'function') out.cmps.push('IAB USP (__uspapi)');
 
   // The banner element of a known CMP may be a host without a box of its own
   // (Usercentrics, Sourcepoint's container) with the visible part inside. So a
@@ -295,12 +306,12 @@ async function detectBanner() {
   for (const [name, el] of known) {
     if (!shown(el)) {
       // display: contents hosts have no box, so look at their shadow content.
-      if (!(el.shadowRoot && style(el).display === 'contents')) continue;
+      if (!(SR(el) && style(el).display === 'contents')) continue;
     }
     let top = onTop(el);
     let area = areaPct(el);
-    if (el.shadowRoot && (top === 0 || area === 0)) {
-      for (const inner of el.shadowRoot.querySelectorAll('*')) {
+    if (SR(el) && (top === 0 || area === 0)) {
+      for (const inner of SR(el).querySelectorAll('*')) {
         if (!shown(inner)) continue;
         const a = areaPct(inner);
         if (a < 1) continue;
@@ -351,7 +362,14 @@ async function detectBanner() {
     for (const y of [3, 12, VH - 12, VH - 3]) sample((i + 0.5) * VW / COLS, y, false);
   }
 
+  // The buttons that open a CMP again after a choice: Google Funding Choices'
+  // floating toolbar (ecnavi.jp, itmedia.co.jp) says "privacy" and "close"
+  // and would count as a banner.
+  const REOPEN_SEL = '#ft-floating-toolbar, .fc-ccpa-root, #ot-sdk-btn-floating, .cky-btn-revisit-wrapper, '
+    + '#CookiebotWidget, .osano-cm-widget, #usercentrics-button, .cmplz-manage-consent, '
+    + '.qc-cmp2-persistent-link, #didomi-host .didomi-floating-btn';
   for (const [root, h] of hits) {
+    if (root.matches(REOPEN_SEL)) continue;
     const coverage = Math.round(1000 * h.n / gridPoints) / 10;
     const area = areaPct(root);
     const text = deepText(root, 4000);
@@ -375,6 +393,26 @@ async function detectBanner() {
   }
   out.overlays.sort((a, b) => b.coverage - a.coverage);
   out.overlays = out.overlays.slice(0, 8);
+
+  // ---- 2b. dialogs ---------------------------------------------------------
+
+  // A consent dialog does not have to be fixed. facebook.com, instagram.com
+  // and the other Meta sites put theirs in the normal flow over a page that is
+  // itself fixed (#scrollview), so the walk above finds the page and not the
+  // dialog. An open dialog on top counts when it starts with consent wording:
+  // sign-in dialogs mention the cookie policy too, but at the end.
+  for (const el of deepQueryAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')) {
+    if (!shown(el)) continue;
+    const area = areaPct(el);
+    if (area < 1) continue;
+    const text = deepText(el, 4000);
+    if (text.length >= 4000 || !STRONG.test(text.slice(0, 400))) continue;
+    const m = consentMatch(text, '');
+    if (!m.ok) continue;
+    const top = onTop(el);
+    if (top < 0.3) continue;
+    out.dialogs.push({ element: describe(el), area_pct: area, on_top: Math.round(top * 100), words: m.words, text: snippet(text) });
+  }
 
   // ---- 3. inline notices ---------------------------------------------------
 
@@ -405,7 +443,11 @@ async function detectBanner() {
 
   // ---- 4. side signals -----------------------------------------------------
 
-  if (typeof window.__tcfapi === 'function') {
+  if (opts.tcf !== undefined) {
+    // Asked in the page's own scope by the caller: a callback from the system
+    // sandbox cannot be handed to the page.
+    out.tcf = opts.tcf;
+  } else if (typeof PAGE.__tcfapi === 'function' && PAGE === window) {
     out.tcf = await new Promise(resolve => {
       let done = false;
       const finish = v => { if (!done) { done = true; resolve(v); } };
@@ -459,6 +501,7 @@ async function detectBanner() {
   if (out.consent_url) banner.push('consent page URL ' + u.hostname + u.pathname);
   if (out.tcf && out.tcf.displayStatus === 'visible') banner.push('TCF ping: displayStatus visible, cmpId ' + out.tcf.cmpId);
   for (const c of out.cmp_visible) banner.push(`${c.cmp} ${c.element} on top, ${c.area_pct}% of viewport: "${c.text.slice(0, 80)}"`);
+  for (const d of out.dialogs) banner.push(`dialog ${d.element} ${d.area_pct}%, ${d.on_top}% on top [${d.words.join(', ')}]: "${d.text.slice(0, 80)}"`);
   for (const o of out.overlays) {
     if (o.consent && (o.area_pct >= 1 || o.coverage >= 1)) {
       banner.push(`${o.position} ${o.element}${o.cmp ? ' (' + o.cmp + ')' : ''} covers ${o.coverage}% [${o.words.join(', ')}]: "${o.text.slice(0, 80)}"`);

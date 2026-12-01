@@ -27,6 +27,11 @@
 // window.mozInnerScreenX + clientX and window.mozInnerScreenY + clientY at a
 // devicePixelRatio of 1, and clicks.py computes them.
 
+// clicks.py runs it in Marionette's system sandbox, where
+// openOrClosedShadowRoot opens closed shadow roots too (vimeo.com's Transcend
+// banner). In the page's own scope it falls back to shadowRoot.
+function SR(el) { return el.openOrClosedShadowRoot || el.shadowRoot; }
+
 function findButtons(opts) {
   opts = opts || {};
   const VW = window.innerWidth;
@@ -42,7 +47,10 @@ function findButtons(opts) {
     containers: [],
     candidates: [],
     frames: [],
-    toggles: { total: 0, on: 0, on_labels: [] },
+    // on_consent: toggles that are on and are not a legitimate interest. A
+    // save with those on is not a refusal (fliphtml5.com's Cookiebot layer has
+    // every category on by default).
+    toggles: { total: 0, on: 0, on_consent: 0, on_labels: [] },
     price_offer: '',
     cover_pct: 0,
     offscreen: 0,
@@ -97,7 +105,7 @@ function findButtons(opts) {
     'не$', 'nem$', 'inte$', 'ikke$', 'ei$', 'δεν$', 'nesouhlas', 'không', 'tidak', 'しない', '不', '않', 'ไม่', 'لا', 'नहीं',
   ]);
   const ONLY = re([
-    'only$', 'nur$', 'uniquement', 'seulement', 'solo$', 'sólo$', 'solamente', 'somente', 'apenas', 'alleen',
+    'tik$', 'tikai', 'samo$', 'само$', 'only$', 'nur$', 'uniquement', 'seulement', 'solo$', 'sólo$', 'solamente', 'somente', 'apenas', 'alleen',
     'tylko', 'только', 'sadece', 'yalnızca', 'pouze', 'jen$', 'iba$', 'csak', 'endast', 'bara$', 'kun$', 'bare$',
     'vain$', 'μόνο', 'のみ', 'だけ', '仅', '僅', '只', '만', 'chỉ', 'hanya', 'เฉพาะ', 'فقط', 'केवल',
   ]);
@@ -107,22 +115,40 @@ function findButtons(opts) {
     'necessar', 'essenzial', 'tecnic', 'necessári', 'essencia', 'noodzakelijk', 'essentieel', 'functionele',
     'niezbędn', 'wymagan', 'необходим', 'обязательн', 'gerekli', 'zorunlu', 'nezbytn', 'nutn', 'szükséges',
     'nödvändig', 'nødvendig', 'välttämät', 'απαραίτητ', '必要', '必須', '필수', 'cần thiết', 'diperlukan',
-    'จำเป็น', 'الضرورية', 'आवश्यक',
+    'จำเป็น', 'الضرورية', 'आवश्यक', 'būtin', 'nepieciešam', 'nujn', 'потребн', 'неопходн', 'potrebn',
   ]);
+  // "Accept non-essential cookies" accepts the optional ones, so a necessary
+  // word with a negation in front of it does not make a label a refusal.
+  // healthline.com, medicalnewstoday.com and sagepub.com have "Reject
+  // non-essential" next to "Accept non-essential", and the first click finder
+  // run took the second one as the reject.
+  const NON_NECESSARY = new RegExp(B + '(non[- ]?(essential|necessary|required|strictly)|unnecessary|optional|'
+    + 'nicht[- ](notwendig|erforderlich|essenziell|essentiell)|non (nécessaire|essentiel)|no (necesari|esencial)|'
+    + 'non (necessari|essenzial)|não (necessári|essencia)|niet[- ](noodzakelijk|essentie)|nieobowiązkow|'
+    + 'необязательн|zorunlu olmayan|nem (szükséges|alapvető)|ej nödvändig|ikke[- ]nødvendig)', 'giu');
   const REJECT = re([
     'reject', 'decline', 'deny$', 'refuse', 'disagree', 'opt[ -]?out', 'no,? thanks', 'continue without',
-    'ablehnen', 'ablehnung', 'verweiger', 'ohne (zustimmung|einwilligung|akzeptieren)', 'nein,? danke', 'widersprech', 'widerruf', 'withdraw', 'revoke',
+    'ablehnen', 'ablehnung', 'verweiger', 'ohne (zustimmung|einwilligung|akzeptieren)', 'nein,? danke', 'widersprech',
     'refuser', 'je refuse', 'continuer sans', 'non merci',
     'rechaz', 'deneg', 'continuar sin', 'rifiut', 'nega$', 'continua senza', 'rejeit', 'recus', 'continuar sem',
     'weiger', 'afwijz', 'doorgaan zonder', 'odrzu', 'kontynuuj bez', 'отклон', 'отказ', 'запрет',
     'reddet', 'odmít', 'odmietn', 'elutasít', 'avvis', 'avslå', 'avböj', 'neka$', 'afvis', 'afslå', 'nej tak',
     'nei takk', 'hylkää', 'kiellä', 'en hyväksy', 'απόρριψ', 'απορρίπτ', 'từ chối', 'tolak', 'ปฏิเสธ', 'رفض', 'أرفض', 'अस्वीकार',
     '拒否', '拒绝', '拒絕', '同意しない', '不同意', '不接受', '거부', '거절', '동의하지 않', '동의 안',
+    'nesouhlas', 'nesúhlas', 'odbij', 'ne prihvaćam', 'ne slažem', 'nesutink', 'atmesti', 'noraidīt', 'atteikt', 'refuz', 'resping',
+    'отхвърл', 'не приемам', 'не съглас', 'zavrni', 'ne strinjam', 'keeldu', 'loobu', 'דחה', 'דחיה', 'סרב',
   ]);
+  // Withdrawing consent is a refusal only inside a settings layer
+  // (t-online.de's "Alle Zustimmungen widerrufen"). The floating "Revoke
+  // consent" button that roku.com leaves after a refusal opens the banner
+  // again, so it is a kind of its own and clicks.py only takes it after a
+  // settings click.
+  const REVOKE = re(['widerruf', 'withdraw', 'revoke', 'retirer (mon|le) consentement', 'retirar (el )?consentimiento',
+    'revocar', 'revoca', 'intrekken', 'wycofaj', 'отозвать']);
   const ACCEPT = re([
     'accept(?!ab|anc)', 'agree(?!ment)', 'allow', 'consent$', 'akzeptier', 'zustimm', 'stimme zu', 'einverstanden', 'erlaub',
     'annehmen', 'einwillig', 'accepter', "j'accepte", 'accepte$', 'autoriser', "d'accord", 'acept', 'permitir',
-    'consentir', 'consiento', 'accett', 'acconsent', 'consenti', 'aceit', 'concordo', 'accepteer', 'accepteren',
+    'consentir', 'consiento', 'accett', 'acconsent', 'consenti', 'aceit', 'concord', 'accepteer', 'accepteren',
     'akkoord', 'toestaan', 'toestemming geven', 'akceptuj', 'zaakceptuj', 'zgadzam', 'zgoda$', 'zezwól', 'zezwalam',
     'przejdź do serwisu', 'przejdź do strony', 'принять', 'принима', 'соглас', 'разреш', 'kabul', 'izin ver',
     'přijmout', 'přijímám', 'souhlasím', 'povolit', 'prijať', 'súhlasím', 'elfogad', 'egyetért', 'engedélyez',
@@ -130,11 +156,16 @@ function findButtons(opts) {
     'hyväksy', 'salli', 'αποδοχ', 'αποδέχ', 'συμφων', 'chấp nhận', 'đồng ý', 'cho phép', 'terima', 'setuju',
     'izinkan', 'ยอมรับ', 'อนุญาต', 'قبول', 'أقبل', 'أوافق', 'موافق', 'السماح', 'स्वीकार', 'सहमत',
     '同意', '接受', '允许', '允許', '承諾', '許可', '受け入れ', '동의', '수락', '허용',
+    'zulass', 'souhlas', 'prihvat', 'slažem', 'dozvol', 'sutinku', 'priimti', 'atļaut', 'piekrītu', 'de acord',
+    'permite', 'приемам', 'приеми', 'приемане', 'съгласен', 'съгласна', 'sprejmi', 'strinjam', 'nõustu',
+    'luba kõik', 'אישור', 'מסכים', 'קבל',
     // the accept button of a pay-or-consent wall
     'with (ads|advertising)', 'mit werbung', 'avec (pub|publicité)', 'con pubblicità', 'con publicidad',
     'com publicidade', 'met advertenties', 'z reklamami', 'с рекламой', 'reklamlı', 's reklamou', 'reklámmal',
     'med (annonser|reklame)', 'mainoksilla',
   ]);
+  // "Choose essential" (vinted.fr) and "Use necessary cookies only" refuse.
+  const CHOOSE = re(['^choose', '^use', '^continue with', '^select', '^nur', '^weiter mit', '^verwenden', '^nutzen']);
   // Words that only mean "accept" when they are the whole label.
   const ACCEPT_WEAK = re([
     '=(ok|okay|okey|oké|okej|ок|ok!|ok,? got it)', '=got it!?', '=i understand', '=understood', '=continue',
@@ -143,10 +174,11 @@ function findButtons(opts) {
     '=ho capito', '=va bene', '=prima', '=begrepen', '=rozumiem', '=понятно', '=хорошо', '=anladım', '=tamam',
     '=rozumím', '=rendben', '=jag förstår', '=forstået', '=greit', '=selvä', '=ymmärrän', '=εντάξει',
     '=(了解|了解しました|知道了|确定|確定|確認|好的|확인|알겠습니다|mengerti|baik|ตกลง|حسنا|ठीक है|đã hiểu)',
+    '=ciente', '=geht klar', '=prosseguir', '=razumem', '=razumijem', '=supratau', '=sapratu', '=разбрах',
   ]);
   const ALL = re([
     'all$', 'alle$', 'alles$', 'tout$', 'tous$', 'toutes$', 'todo$', 'todas$', 'todos$', 'tutto$', 'tutti$',
-    'tudo$', 'allen$', 'wszystk', 'все$', 'всё$', 'tümü', 'hepsi', 'vše$', 'všechn', 'összes', 'mind', 'alla$',
+    'tudo$', 'allen$', 'visus', 'visas$', 'sve$', 'svih', 'всички', 'toate', 'wszystk', 'все$', 'всё$', 'tümü', 'hepsi', 'vše$', 'všechn', 'összes', 'mind', 'alla$',
     'kaikki', 'όλα', 'όλων', 'すべて', '全部', '全て', '모두', 'tất cả', 'semua', 'ทั้งหมด', 'الكل', 'الجميع', 'सभी',
   ]);
   const SAVE = re([
@@ -171,7 +203,9 @@ function findButtons(opts) {
     'bez reklam', 'подпис', 'без реклам', 'abone', 'reklamsız', 'předplat', 'előfiz', 'reklámmentes',
     'utan annonser', 'reklamfri', 'uten reklame', 'uden reklamer', 'tilaa', 'mainokseton', 'ilman mainoksia',
     'συνδρομ', 'contentpass', 'consentless', 'đăng ký', 'berlangganan', 'สมัครสมาชิก', 'اشترك', 'सदस्यता',
-    '購読', '订阅', '訂閱', '구독', 'pay$', 'bezahl', 'kaufen', 'buy$',
+    '購読', '订阅', '訂閱', '구독', 'pay$', 'bezahl', 'kaufen', 'buy$', 'purchase',
+    // a refusal that needs an account: infobae.com's "Rechazar y registrarse"
+    '(and|y|e|und|et) (register|registr|s.inscri|inscrib|cadastr)',
     // a paid alternative written on the button: aftonbladet.se's "reject" is one
     'betaltjänst', 'betalingstjeneste', 'betalt tjeneste', 'paid service', 'kostenpflichtig', 'payant', 'a pagamento',
     'maksullinen',
@@ -198,6 +232,9 @@ function findButtons(opts) {
     'sluiten', 'zamknij', 'закрыть', 'kapat', 'zavřít', 'zavrieť', 'bezár', 'stäng', 'lukk', 'luk$', 'sulje',
     'κλείσ', 'đóng', 'tutup', 'ปิด', 'إغلاق', 'बंद', '閉じる', '关闭', '關閉', '닫기',
   ]);
+  // Legitimate interest, which TCF settings layers switch on by default and
+  // which a refusal of consent leaves as it is.
+  const LEGIT = /legitim|berechtigt|intérêt légitime|interés legítimo|interesse legittimo|interesse legítimo|gerechtvaardigd|uzasadnion|oprávněn|oprávnen|meşru|jogos érdek|berättigat|berettiget|oikeutettu|έννομ|законн|正当な利益|合法权益|정당한 이익|lợi ích hợp pháp|kepentingan sah/i;
   // Sign-in prompts are not consent UIs, even when they mention the privacy
   // policy. Google's One Tap sat over linkedin.com and stackoverflow.com.
   const SIGNIN = /accounts\.google\.com\/gsi|credential_picker|one[-_ ]?tap|sign in with google|appleid\.apple\.com|facebook\.com\/plugins/i;
@@ -208,7 +245,8 @@ function findButtons(opts) {
   // accept", "accept only necessary"), save before accept ("accept
   // selection"), settings before accept ("cookie settings").
   function classify(raw) {
-    const t = raw.toLowerCase().replace(/[\s ]+/g, ' ').replace(/^[\s"'“”‘’«»›‹>→←·•*:!.,]+|[\s"'“”‘’«»›‹>→←·•*:!.,]+$/g, '');
+    // Turkish İ lowercases to i and a combining dot, which "izin ver" misses.
+    const t = raw.toLowerCase().replace(/i\u0307/g, 'i').replace(/[\s ]+/g, ' ').replace(/^[\s"'“”‘’«»›‹>→←·•*:!.,]+|[\s"'“”‘’«»›‹>→←·•*:!.,]+$/g, '');
     if (!t || t.length > 70) return null;
     // Button labels are short. Longer ones are purpose and vendor names in a
     // settings layer, such as the TCF purpose "Speichern von oder Zugriff auf
@@ -220,9 +258,12 @@ function findButtons(opts) {
     if (SUBSCRIBE.test(t) && !/^(log ?in|sign ?in|anmelden|einloggen|connexion|se connecter|accedi|iniciar sesión|entrar)/.test(t)) {
       return { kind: 'subscribe', strength: 1, norm: t };
     }
+    if (REVOKE.test(t)) return { kind: 'revoke', strength: 1, norm: t };
     if (REJECT.test(t)) return { kind: 'reject', strength: 3, norm: t };
-    if (accept && NEG.test(t)) return { kind: 'reject', strength: 3, norm: t };
-    if (NECESSARY.test(t) && (ONLY.test(t) || accept || SAVE.test(t))) return { kind: 'reject', strength: 2, norm: t };
+    const tn = t.replace(NON_NECESSARY, ' ');
+    if (accept && NEG.test(tn)) return { kind: 'reject', strength: 3, norm: t };
+    const necessary = NECESSARY.test(tn);
+    if (necessary && (ONLY.test(t) || accept || SAVE.test(t) || CHOOSE.test(t))) return { kind: 'reject', strength: 2, norm: t };
     if (SAVE.test(t) && words <= 5) {
       // "Accept all and save" is an accept.
       if (accept && ALL.test(t)) return { kind: 'accept', strength: 3, norm: t };
@@ -231,6 +272,14 @@ function findButtons(opts) {
     if (accept && SELECTION.test(t)) return { kind: 'save', strength: 2, norm: t };
     // "Allen Zwecken zustimmen" names purposes and is still an accept.
     if (accept && ALL.test(t)) return { kind: 'accept', strength: 3, norm: t };
+    // A label that starts with the accept verb accepts, whatever follows:
+    // redhat.com's "Agree and proceed with standard settings".
+    const am = accept ? ACCEPT.exec(t) : null;
+    if (am && am.index <= 2) return { kind: 'accept', strength: 2, norm: t };
+    // A label that starts with the close verb closes, whatever it names:
+    // OneTrust's "Close preference center" on worldbank.org.
+    const cm = accept ? null : CLOSE.exec(t);
+    if (cm && cm.index === 0) return { kind: 'close', strength: 1, norm: t };
     if (SETTINGS.test(t)) return { kind: 'settings', strength: 1, norm: t };
     if (accept) return { kind: 'accept', strength: ALL.test(t) ? 3 : 2, norm: t };
     if (ACCEPT_WEAK.test(t)) return { kind: 'accept', strength: 1, norm: t };
@@ -258,8 +307,8 @@ function findButtons(opts) {
   }
   function hitAt(x, y) {
     let el = document.elementFromPoint(x, y);
-    while (el && el.shadowRoot) {
-      const inner = el.shadowRoot.elementFromPoint(x, y);
+    while (el && SR(el)) {
+      const inner = SR(el).elementFromPoint(x, y);
       if (!inner || inner === el) break;
       el = inner;
     }
@@ -295,7 +344,7 @@ function findButtons(opts) {
         if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'SVG' || tag === 'svg') return;
         if (style(node).display === 'none') return;
         if (tag === 'INPUT' && /^(button|submit)$/i.test(node.type) && node.value) parts.push(node.value);
-        if (node.shadowRoot) { walk(node.shadowRoot); return; }
+        if (SR(node)) { walk(SR(node)); return; }
         if (tag === 'SLOT') {
           const assigned = node.assignedNodes({ flatten: true });
           if (assigned.length) { for (const c of assigned) walk(c); return; }
@@ -312,11 +361,11 @@ function findButtons(opts) {
   // found once.
   function deepAll(root, acc) {
     acc = acc || [];
-    const base = root.shadowRoot && root.nodeType === 1 ? [root.shadowRoot, root] : [root];
+    const base = root.nodeType === 1 && SR(root) ? [SR(root), root] : [root];
     for (const r of base) {
       for (const el of r.querySelectorAll('*')) {
         acc.push(el);
-        if (el.shadowRoot) deepAll(el.shadowRoot, acc);
+        if (SR(el)) deepAll(SR(el), acc);
       }
     }
     return acc;
@@ -326,7 +375,7 @@ function findButtons(opts) {
     root = root || document;
     try { acc.push(...root.querySelectorAll(selector)); } catch (e) { return acc; }
     for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) deepQueryAll(selector, el.shadowRoot, acc);
+      if (SR(el)) deepQueryAll(selector, SR(el), acc);
     }
     return acc;
   }
@@ -363,10 +412,16 @@ function findButtons(opts) {
     '#hs-eu-cookie-confirmation', '#shopify-pc__banner', '#ez-cookie-dialog-wrapper', '#truendo_container',
     '.ccm-root', '[data-hook="consent-banner-root"]', '#wcpConsentBannerCtrl', '#sp-cc', '#sp-cc-wrapper',
     'ytd-consent-bump-v2-lightbox', '[data-testid="cookie-policy-manage-dialog"]', '[data-cookiebanner="banner"]',
-    '#bbccookies', 'reddit-cookie-banner', '#pg-host-shadow-root', '#pg-root',
+    '#bbccookies', 'reddit-cookie-banner', '#transcend-consent-manager', '#pg-host-shadow-root', '#pg-root',
     '[role="dialog"]:has(#L2AGLb)', '[role="dialog"]:has(#W0wltc)',
   ].join(', ');
   const known = new Set(deepQueryAll(CMP_SEL));
+  // The buttons that open a CMP again after a choice, such as Google Funding
+  // Choices' floating "privacy and cookie settings" toolbar. They are not a
+  // consent UI that asks.
+  const REOPEN_SEL = '#ft-floating-toolbar, .fc-ccpa-root, #ot-sdk-btn-floating, .cky-btn-revisit-wrapper, '
+    + '#CookiebotWidget, .osano-cm-widget, #usercentrics-button, .cmplz-manage-consent, '
+    + '.qc-cmp2-persistent-link, #didomi-host .didomi-floating-btn';
 
   const candidatesC = new Set();
   // a. overlays on top, by a grid of probes
@@ -396,7 +451,7 @@ function findButtons(opts) {
   function hostShown(el) {
     if (shown(el)) return true;
     // display: contents hosts (Usercentrics) have no box of their own.
-    return !!(el.shadowRoot && style(el).display === 'contents');
+    return !!(SR(el) && style(el).display === 'contents');
   }
   const containers = [];
   if (opts.consentFrame) {
@@ -404,6 +459,7 @@ function findButtons(opts) {
   }
   for (const el of candidatesC) {
     if (!el || el === document.body || el === document.documentElement) continue;
+    if (el.matches(REOPEN_SEL)) continue;
     if (!hostShown(el)) continue;
     if (SIGNIN.test((el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : ''))) continue;
     const text = deepText(el, 6000);
@@ -509,8 +565,15 @@ function findButtons(opts) {
         const disabled = el.disabled || el.getAttribute('aria-disabled') === 'true';
         if (on && !disabled) {
           out.toggles.on++;
+          const lab = (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('aria-label') || el.id || el.name || '';
+          // The row the toggle sits in names it when its own label does not.
+          // Read for the first 200 only: fliphtml5.com has 1400 vendor toggles.
+          let row = '';
+          if (out.toggles.on <= 200) {
+            for (let e = parentOf(el), i = 0; e && i < 4 && row.length < 20; e = parentOf(e), i++) row = deepText(e, 200);
+          }
+          if (!LEGIT.test(lab + ' ' + row)) out.toggles.on_consent++;
           if (out.toggles.on_labels.length < 6) {
-            const lab = (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('aria-label') || el.id || el.name || '';
             out.toggles.on_labels.push(lab.replace(/\s+/g, ' ').trim().slice(0, 60));
           }
         }
@@ -611,8 +674,8 @@ function findButtons(opts) {
 function frameHits(frame, points) {
   function hitAt(x, y) {
     let el = document.elementFromPoint(x, y);
-    while (el && el.shadowRoot) {
-      const inner = el.shadowRoot.elementFromPoint(x, y);
+    while (el && SR(el)) {
+      const inner = SR(el).elementFromPoint(x, y);
       if (!inner || inner === el) break;
       el = inner;
     }

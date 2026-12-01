@@ -460,18 +460,108 @@ each:
 * amazon.de was still blank after 15 s. A page that is still loading gets
   until the 30 s load timeout.
 
+### Changes after the cluster review of 2026-11-30
+
+Every screenshot of the first Tranco top-1000 sweep on cluster machine 15 was
+checked against the click list (2982 shots, 269 findings on 218 sites). These
+changes came from it. A test run on 179 sites with findings and 40 sites
+without them, on 2026-12-01, was compared site by site with the first run.
+
+* **Consent UIs the detector did not see (68 sites).** The Meta dialog on
+  facebook.com, instagram.com, threads.com and messenger.com sits in the
+  normal flow over a page that is itself fixed, so the overlay walk found the
+  page and not the dialog. `detect.js` now also counts an open dialog
+  (`dialog[open]`, `role=dialog` or `alertdialog`, `aria-modal`) that is on top
+  and starts with consent wording. Banners in the flow of the page, such as
+  gov.uk's, still come out `unsure` in `detect.js`. `clicks.py` therefore also
+  runs `buttons.js` while it waits for the banner, and an accept or reject
+  button in a consent container counts as the banner. Before, such a site got
+  `banner` `unsure`, which `tools/batch.py` does not take, even with verified
+  clicks.
+* **Closed shadow roots.** vimeo.com's Transcend banner lives in one.
+  `clicks.py` now runs `detect.js` and `buttons.js` in Marionette's system
+  sandbox, where `openOrClosedShadowRoot` opens closed roots too and the
+  page's globals are behind `window.wrappedJSObject`. The IAB TCF ping still
+  runs in the page's own scope, because the page cannot call a callback from
+  the sandbox, and its answer is handed to `detect.js`. `scan.py` and
+  `worker.py` still run in the page's scope and do not see into closed roots.
+* **Labels.** "Accept non-essential" was taken as a refusal because of
+  "essential" (healthline.com, medicalnewstoday.com, sagepub.com), so their
+  "reject" visits accepted. A necessary word after "non", "optional" or
+  "nicht" no longer makes a refusal. A label that starts with the accept verb
+  accepts ("Agree and proceed with standard settings", redhat.com). Turkish
+  "İzin ver" lowercases with a combining dot and is normalised. Added: accept
+  words in hr, lt, lv, ro, bg, sl, et and he and "zulassen", "souhlas",
+  "concordar", reject words in the same languages, "Choose essential",
+  "purchase" and "reject and register" as offers, and short notice labels
+  ("Ciente", "Geht klar", "Prosseguir").
+* **Withdrawing consent is a kind of its own.** roku.com leaves a floating
+  "Revoke cookie consent" button after a refusal, and the old path clicked it
+  as a second reject, which opened the banner again. "Revoke", "withdraw" and
+  "widerrufen" are now only clicked after a settings click (t-online.de's
+  "Alle Zustimmungen widerrufen").
+* **A save with consent toggles on is not a refusal.** fliphtml5.com's
+  Cookiebot layer has every category on, and "Allow selection" accepted them
+  all. `buttons.js` counts the toggles that are on and are not a legitimate
+  interest, and the reject path does not save while there are any.
+* **A click that opens another page fails.** dailymail.co.uk's "Reject and
+  Purchase" leads to offers.dailymail.co.uk and lefigaro.fr's "Continuer sans
+  accepter" to its subscription page, both on the same registrable domain. A
+  click after which the page has another host or path and another title fails
+  the path, unless the page before was a consent page (consent.yahoo.com). The
+  look 8 s later checks this too.
+* **A button twice is one button.** ionos.de has "Akzeptieren" and "Ablehnen"
+  as buttons and once more as links in its text, and the rule against per-item
+  buttons skipped both. A label now has to appear three times or more in one
+  UI to count as per-item.
+* **Buttons that reopen a CMP are not a consent UI.** Google Funding Choices'
+  floating privacy toolbar, OneTrust's floating button and similar ones are
+  left out of the containers and overlays.
+* **One more try.** A visit A without a banner is tried once more in a new
+  profile (autodesk.com, barnesandnoble.com and jotform.com each skipped
+  their banner once in the test run). A visit B that hits a bot wall waits
+  30 s before its second try (paypal.com answers the second load from one
+  address with a captcha).
+
+The full run on the refilled list followed on 2026-12-01 and brought three
+more changes.
+
+* **A label that starts with "close" closes.** OneTrust's "Close preference
+  center" counted as a settings button because of "preference". On
+  worldbank.org and barnesandnoble.com the reject path then clicked it, as the
+  save "Confirm My Choices" was ruled out by the rule above. Their preference
+  centers have the targeting category on by default, so the November reject
+  visits of worldbank.org, which saved, kept it on. Both now come out as
+  `failed` with the note on the toggles.
+* **A look while the page is replaced.** `buttons.js` returns nothing while a
+  document is being replaced, and the look after nvidia.com's reject click
+  failed with a TypeError. It now looks again up to two times, 1.5 s apart.
+* **A verified accept proves the banner.** as.com's pay-or-consent wall sits
+  in a frame that the detector does not take, so the site came out `unsure`
+  although its accept click was verified. A verified accept now sets `banner`
+  to `yes`.
+
+On a busy machine banners come late. In the first part of that run, with 6
+workers and a load around 20, bild.de, calendly.com, atlassian.com and
+instructure.com showed no banner at all. A rerun at low load found all of
+them, so a full run should not share the machine.
+
 ### What it cannot tell you
 
 * **Whether the cluster sees the same.** As with the scan, CMPs decide by
   country, address and A/B test. Spiegel showed its wall in English here,
   linkedin.com showed its bar in one of two visits, and t-online.de accepted a
   withdrawal that a later page view may not accept. Coordinates found here
-  hold for the banner seen here.
+  hold for the banner seen here. On cluster machine 15 in November 2026, 12
+  sites showed no consent banner at all although the click finder had seen
+  one (espn.com, nike.com, washingtonpost.com and others), and the replayed
+  clicks opened articles. `tools/click-overrides.csv` drops their click
+  visits.
 * **Timing in the measured run.** The banner appeared 1 to 9 s after the
   navigation started, and up to 19 s on a busy machine. A replay that clicks
   too early hits the page behind the banner.
-* **Closed shadow roots and canvas UIs.** Their buttons cannot be read, so the
-  site comes out as `not-found`.
+* **Canvas UIs.** Their buttons cannot be read, so the site comes out as
+  `not-found`. Closed shadow roots are read since 2026-12-01, see above.
 * **Buttons below the fold of a scrollable dialog.** Only points inside the
   viewport are clicked, and nothing is scrolled.
 * **Wording outside the vocabulary.** A reject button with an unusual label is
