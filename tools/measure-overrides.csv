@@ -1,0 +1,33 @@
+# Sites that the benchmark runs could not measure, for tools/build-site-list.py.
+# Matched against the Tranco domain. The only decision is exclude.
+#
+# The evidence is the review of every screenshot of the Tranco top-1000 batches
+# on cluster machine 15 from 2026-11-26 to 2026-11-29: round 1 with all 1000
+# sites, round 2 with the first 347, round 3 with the first 39. "Every visit"
+# means every round and every consent variant the site had. The review is in
+# banner-scan/results/screenshot-review-20261130/findings.csv (not committed).
+# Sites that failed in one visit and loaded in another are not here. Their
+# failed visits are left out of the analysis instead.
+domain,decision,reason
+7hyy.com,exclude,Proxy error in every visit on machine 15 (squid: the requested URL could not be retrieved)
+isaidub.green,exclude,Proxy error in every visit on machine 15 (squid: the requested URL could not be retrieved)
+hdhub4u.bi,exclude,Proxy error in every visit on machine 15 (squid: the requested URL could not be retrieved)
+moviezda.net,exclude,Proxy error in every visit on machine 15 (squid: the requested URL could not be retrieved)
+blacktoon423.com,exclude,Proxy error in every visit on machine 15 (squid: the requested URL could not be retrieved)
+filmyfly.army,exclude,Proxy error in every visit on machine 15 (squid: the requested URL could not be retrieved)
+fastdl.app,exclude,Proxy error in every visit on machine 15 (squid: TLS connect failed)
+ivi.ru,exclude,Proxy error in every visit on machine 15 (squid: TLS connect failed)
+temu.com,exclude,Bot wall in every visit on machine 15 (Security verification captcha)
+aliexpress.com,exclude,Bot wall in every visit on machine 15 (We need to check if you are a robot)
+shopee.com.br,exclude,Bot wall in every visit on machine 15 (redirect to /verify/captcha)
+shopee.co.id,exclude,Bot wall in every visit on machine 15 (redirect to /verify/captcha)
+telegraph.co.uk,exclude,Bot wall in every visit on machine 15 (Akamai Access Issue page)
+avito.ru,exclude,Bot wall in every visit on machine 15 (Доступ ограничен: проблема с IP)
+beboo.ru,exclude,Bot wall in every visit on machine 15 (DDoS-Guard check that never finishes)
+jamanetwork.com,exclude,Bot wall in every visit on machine 15 (Cloudflare Just a moment)
+sahibinden.com,exclude,Geo-blocked: a login form that says sahibinden.com needs a sign-in from outside Turkey
+piccoma.com,exclude,Geo-blocked: a modal says the service is not available from outside Japan
+luugy.com,exclude,Not a website: a Domain Information page of ad-serving infrastructure
+ay267.com,exclude,Not a website: a Domain Information page of ad-serving infrastructure
+jra.jp,exclude,Same site as jra.go.jp: the same page as www.jra.go.jp
+dpboss.tax,exclude,Same site as dpbossss.com: dpbossnet.me redirects to dpbossss.com at visit time

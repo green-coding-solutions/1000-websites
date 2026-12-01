@@ -32,8 +32,10 @@
 #      ok. Its final URL after redirects is what is listed, so the measured
 #      load starts without a redirect. A query made only of tracking
 #      parameters is removed, and so is a fragment. A site that redirects to a
-#      consent gate on another host, with a session in the URL, is listed by
-#      its origin instead.
+#      consent gate on another host, or to a URL with a session or a one-time
+#      token in its query, is listed by its origin instead. A site that turns
+#      the visitor away for their country, by its title or by the path it
+#      redirects to, is left out.
 #   3. Adult was decided by four signals. These are the family resolver
 #      against the malware resolver, UT1, OISD and the RTA label. No signal
 #      means not adult and all four mean porn. Every site they disagreed on
@@ -45,6 +47,11 @@
 #      are left out, as listed in tools/endpoint-overrides.csv.
 #   5. Two domains whose final URL has the same host count once, at the better
 #      Tranco rank.
+#   6. Sites that the benchmark runs themselves could not measure are left
+#      out, as listed with the evidence in tools/measure-overrides.csv. These
+#      are proxy errors and bot walls in every visit on the measuring machine,
+#      country blocks that the rule above does not see, pages that are not a
+#      website and second domains of a site already on the list.
 #
 # The bot-wall check ran on 2026-11-25 and left from 87.159.187.204 (AS3320
 # Deutsche Telekom AG, DE). Bot managers treat addresses differently, so check
@@ -52,33 +59,35 @@
 #   bot-wall-check/results/tranco-JZW4Y-crux-202610-1-2000-20261125-144433.csv
 #     2000 origins, started 2026-11-25 14:44
 #
-# From Tranco rank 1 to 2320, the rank of the last site here, these are the counts.
-#    2320 Tranco domains
-#     964 without a homepage origin in CrUX
-#    1356 candidates, of which these are left out
-#     184 check verdict not ok
-#            67 challenge
-#            50 blocked
-#            23 suspect
-#            20 error
+# From Tranco rank 1 to 2381, the rank of the last site here, these are the counts.
+#    2381 Tranco domains
+#     992 without a homepage origin in CrUX
+#    1389 candidates, of which these are left out
+#     189 check verdict not ok
+#            68 challenge
+#            51 blocked
+#            24 suspect
+#            22 error
 #             9 no-website
 #             7 no-homepage
 #             5 proxy-error
 #             3 server-error
 #       0 not a website although the check said ok (connectivity checks and the like)
+#       5 geo-blocked, by title or by the path the site redirects to
+#      22 not measurable in the benchmark runs, from tools/measure-overrides.csv
 #     135 porn
 #      15 adult sites that are not porn
-#      22 duplicates of a better-ranked domain's final host
+#      23 duplicates of a better-ranked domain's final host
 #    1000 on this list
 #
 # 101 candidates in that range were decided by title, 10 of them as not adult.
 #
 # These are still in and flagged in sites_tranco_candidates.csv.
-#      10 final URLs that look like a login page
-#      28 final URLs on another domain than the Tranco one
+#       9 final URLs that look like a login page
+#      22 final URLs on another domain than the Tranco one
 #       1 final URLs with a tracking query or a fragment removed
 #       4 consent gates on another host, listed by their origin
-#       1 pages whose title says the site is not available here
+#       3 final URLs with a session or a token, listed by their origin
 #       0 flagged endpoints
 #
 # Not websites, from tools/endpoint-overrides.csv, with what the check said.
@@ -91,7 +100,65 @@
 #   msftconnecttest.com (check verdict no-homepage, excluded)
 #       Windows network connectivity check (NCSI)
 #
-# The 644 candidates checked beyond rank 2320 are the reserve to refill from.
+# Not measurable in the benchmark runs, from tools/measure-overrides.csv.
+#   aliexpress.com
+#       Bot wall in every visit on machine 15 (We need to check if you are a
+#       robot)
+#   temu.com
+#       Bot wall in every visit on machine 15 (Security verification captcha)
+#   avito.ru
+#       Bot wall in every visit on machine 15 (Доступ ограничен: проблема с
+#       IP)
+#   telegraph.co.uk
+#       Bot wall in every visit on machine 15 (Akamai Access Issue page)
+#   shopee.com.br
+#       Bot wall in every visit on machine 15 (redirect to /verify/captcha)
+#   ivi.ru
+#       Proxy error in every visit on machine 15 (squid: TLS connect failed)
+#   shopee.co.id
+#       Bot wall in every visit on machine 15 (redirect to /verify/captcha)
+#   luugy.com
+#       Not a website: a Domain Information page of ad-serving infrastructure
+#   ay267.com
+#       Not a website: a Domain Information page of ad-serving infrastructure
+#   sahibinden.com
+#       Geo-blocked: a login form that says sahibinden.com needs a sign-in
+#       from outside Turkey
+#   beboo.ru
+#       Bot wall in every visit on machine 15 (DDoS-Guard check that never
+#       finishes)
+#   fastdl.app
+#       Proxy error in every visit on machine 15 (squid: TLS connect failed)
+#   piccoma.com
+#       Geo-blocked: a modal says the service is not available from outside
+#       Japan
+#   7hyy.com
+#       Proxy error in every visit on machine 15 (squid: the requested URL
+#       could not be retrieved)
+#   jra.jp
+#       Same site as jra.go.jp: the same page as www.jra.go.jp
+#   isaidub.green
+#       Proxy error in every visit on machine 15 (squid: the requested URL
+#       could not be retrieved)
+#   hdhub4u.bi
+#       Proxy error in every visit on machine 15 (squid: the requested URL
+#       could not be retrieved)
+#   moviezda.net
+#       Proxy error in every visit on machine 15 (squid: the requested URL
+#       could not be retrieved)
+#   dpboss.tax
+#       Same site as dpbossss.com: dpbossnet.me redirects to dpbossss.com at
+#       visit time
+#   blacktoon423.com
+#       Proxy error in every visit on machine 15 (squid: the requested URL
+#       could not be retrieved)
+#   filmyfly.army
+#       Proxy error in every visit on machine 15 (squid: the requested URL
+#       could not be retrieved)
+#   jamanetwork.com
+#       Bot wall in every visit on machine 15 (Cloudflare Just a moment)
+#
+# The 611 candidates checked beyond rank 2381 are the reserve to refill from.
 # Every candidate and the reason it is in or out are in
 # sites_tranco_candidates.csv.
 #
@@ -103,6 +170,11 @@
 # Built 2026-11-25 with these commands.
 #   tools/build-site-list.py check --list-id JZW4Y --crux-month 202610 --candidates 2000
 #   tools/build-site-list.py build --list-id JZW4Y --crux-month 202610 --count 1000 \
+#       --check-csv bot-wall-check/results/tranco-JZW4Y-crux-202610-1-2000-20261125-144433.csv \
+#       --check-network '87.159.187.204 (AS3320 Deutsche Telekom AG, DE)'
+#
+# Refilled 2026-12-01 from sites_tranco_candidates.csv, without new downloads.
+#   tools/build-site-list.py refill --count 1000 \
 #       --check-csv bot-wall-check/results/tranco-JZW4Y-crux-202610-1-2000-20261125-144433.csv \
 #       --check-network '87.159.187.204 (AS3320 Deutsche Telekom AG, DE)'
 
@@ -204,7 +276,7 @@ https://slack.com/
 https://www.ibm.com/us-en
 https://www.hp.com/de-de/home.html
 https://ip-api.com/
-https://www.nature.com/?error=cookies_not_supported&code=f7a81f4b-0018-4715-978e-e17999714ec1
+https://www.nature.com/
 https://www.gov.uk/
 https://www.zendesk.de/
 https://www.grammarly.com/
@@ -216,7 +288,7 @@ https://www.debian.org/
 https://www.php.net/
 https://www.espn.com/
 https://www.avast.com/de-de/index
-https://passport.weibo.com/visitor/visitor?entry=miniblog&a=enter&url=https%3A%2F%2Fwww.weibo.com%2F&domain=weibo.com&ua=Mozilla%2F5.0%20%28X11%3B%20Linux%20x86_64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F152.0.0.0%20Safari%2F537.36&_rand=1795614278815&sudaref=
+https://www.weibo.com/
 https://www.harvard.edu/
 https://www.unisys.com/
 https://www.paloaltonetworks.com/
@@ -257,12 +329,10 @@ https://www.washingtonpost.com/
 https://www.opendns.com/
 https://yandex.com/
 https://www.aol.com/
-https://de.aliexpress.com/?gatewayAdapt=glo2deu
 https://duckduckgo.com/
 https://calendly.com/
 https://www.taboola.com/
 https://www.163.com/
-https://www.temu.com/
 https://unsplash.com/
 https://substack.com/
 https://steamcommunity.com/
@@ -354,8 +424,6 @@ https://www.accuweather.com/
 https://www.ikea.com/
 https://www.box.com/
 https://www.merriam-webster.com/
-https://www.avito.ru/
-https://www.telegraph.co.uk/
 https://www.ups.com/us/en/home
 https://www.meta.com/de/en/
 https://www.loc.gov/
@@ -381,7 +449,6 @@ https://www.cbsnews.com/
 https://kick.com/
 https://www.lemonde.fr/
 https://www.airbnb.com/
-https://shopee.com.br/
 https://bandcamp.com/
 https://www.outbrain.com/
 https://itch.io/
@@ -397,10 +464,8 @@ https://www.zoho.com/de/?sredirect=true
 https://newrelic.com/
 https://auth0.com/
 https://anydesk.com/en
-https://www.ivi.tv/
 https://www.mediafire.com/
 https://www.wattpad.com/
-https://shopee.co.id/
 https://www.360.cn/
 https://www.independent.co.uk/
 https://www.bild.de/
@@ -424,7 +489,6 @@ https://g.co/
 https://www.instructure.com/
 https://www.prnewswire.com/
 https://imgur.com/
-https://www.rakuten.com/geogating/sorry?old=/
 https://www.kleinanzeigen.de/
 https://www.disneyplus.com/
 https://www.livejournal.com/
@@ -437,7 +501,7 @@ https://www.gov.br/pt-br
 https://www.focus.de/
 https://www.usps.com/
 https://www.ted.com/
-https://www.seznam.cz/?cwtkn=di9_ZGkvNy88Pzw7bjs6NSA6PGk5IDk7aT4gbzk8NSBvbzxoPDhraGw1P2gvIS95fi83PDo0ODs8OT81OCM0NTwhL29lLzcvZHd5ZlVZe31YazUvcA
+https://www.seznam.cz/
 https://www.theverge.com/
 https://www.discogs.com/
 https://www.frontiersin.org/
@@ -507,7 +571,6 @@ https://huggingface.co/
 https://www.att.net/
 https://www.oecd.org/
 https://playrix.com/
-https://www.pandora.com/restricted
 https://www.blizzard.com/en-us/
 https://www.kwai.com/
 https://www.xing.com/
@@ -607,7 +670,6 @@ https://www.inven.co.kr/
 https://giphy.com/
 https://stackexchange.com/
 https://www.vinted.fr/
-https://luugy.com/
 https://janitorai.com/
 https://www.indiamart.com/
 https://www.amap.com/?amap_migrate_retry=1
@@ -619,7 +681,6 @@ https://theconversation.com/europe
 https://www.marktplaats.nl/
 https://www.jimdo.com/
 https://www.fmkorea.com/
-https://ay267.com/
 https://www.ebay.it/
 https://www.rightmove.co.uk/
 https://namu.wiki/w/%EB%82%98%EB%AC%B4%EC%9C%84%ED%82%A4:%EB%8C%80%EB%AC%B8
@@ -639,7 +700,6 @@ https://www.fanfiction.net/
 https://www.makemytrip.com/
 https://www.ixl.com/
 https://divar.ir/
-https://secure.sahibinden.com/login?return_url=https%3A%2F%2Fbanaozel.sahibinden.com%2F
 https://www.poste.it/
 https://www.warnerbros.com/
 https://www.hln.be/
@@ -650,7 +710,6 @@ https://www.daum.net/
 https://www.att.com/
 https://www.abc.net.au/
 https://www.cricbuzz.com/
-https://beboo.ru/
 https://www.livescore.com/en/
 https://www.polybuzz.ai/
 https://www.digikala.com/
@@ -758,7 +817,6 @@ https://testbook.com/
 https://gdz.ru/
 https://www.one.com/en-gb/
 https://www.programme-tv.net/
-https://fastdl.app/en5IW
 https://ssstik.io/
 https://www.goodreturns.in/
 https://musicdel.ir/
@@ -798,7 +856,6 @@ https://autoplius.lt/
 https://www.dogdrip.net/
 https://www.betika.com/en-ke/
 https://www.tupi.fm/
-https://piccoma.com/web/
 https://www.jra.go.jp/
 https://www.flashscore.com.ng/
 https://www.freenet.de/
@@ -821,11 +878,8 @@ https://www.flashscore.mobi/
 https://www.publi24.ro/
 https://www.xfinity.com/national/
 https://www.letras.mus.br/
-https://7hyy.com/
 https://xosodaiphat.com/
-https://jra.jp/
 https://www.keirin.jp:443/pc/top
-https://www.betano.pe/myaccount/ban/country-341630?siteid=14
 https://www.promiedos.com.ar/
 https://www.choiceadvantage.com/
 https://www.goal7.co/
@@ -837,7 +891,6 @@ https://www.dord.gov.in/
 https://salonboard.com/
 https://trello.com/
 https://xsmn.mobi/
-https://www.betano.bet.ar/myaccount/ban/country-341630?siteid=14
 https://www.tamildhool.tech/
 https://www.tjsp.jus.br/
 https://sarkariresult.com.cm/
@@ -856,19 +909,13 @@ https://satta-king-fast.com/
 https://www.bpexch.xyz/Users/Login
 https://mobcup.fm/
 https://www.staseraintv.com/
-https://isaidub.green/
 https://dpbossss.com/
 https://sambad.com/
 https://ad-contents.jp/
 https://bpexch.org/Users/Login
-https://hdhub4u.kz/
 https://sattamatkano1.me/
 https://surfshark.com/
-https://moviesda36.com/
-https://dpbossnet.me/
 https://www.fao.org/home/en/
-https://blacktoongo.com/
-https://filmyfly.haus/
 https://sattamatka.email/
 https://www.avira.com/
 https://www.overwolf.com/
@@ -912,7 +959,6 @@ https://www.zdnet.com/
 https://www.mapbox.com/
 https://watch.plex.tv/
 https://www.hostinger.com/
-https://www.peacocktv.com/unavailable
 https://www.loopia.se/
 https://yandex.com.tr/
 https://www.utorrent.com/
@@ -953,7 +999,6 @@ https://www.udemy.com/
 https://kasserver.com/
 https://1password.com/
 https://www.strava.com/
-https://jamanetwork.com/
 https://www.trellix.com/
 https://www.umeng.com/
 https://de.trip.com/?locale=de-de
@@ -1106,3 +1151,30 @@ https://www.freefiremobile.com/en
 https://www.cctv.com/
 https://www.ucdavis.edu/
 https://www.lastpass.com/
+https://www.libero.it/
+https://www.hoyoverse.com/
+https://www.bigcartel.com/
+https://badoo.com/
+https://www.namepros.com/
+https://www.schwab.com/
+https://www.shorturl.at/
+https://www.java.com/en/
+https://www.trustindex.io/
+https://hh.ru/
+https://pypi.org/
+https://www.orange.fr/portail
+https://www.meituan.com/
+https://www.colorado.edu/
+https://www.inmotionhosting.com/?currency=EUR
+https://www.1688.com/
+https://www.dondominio.com/en/
+https://www.ynet.co.il/home/0,7340,L-8,00.html
+https://www.oricon.co.jp/
+https://www.vox.com/
+https://laravel.com/
+https://www.eleconomista.es/
+https://en.zalando.de/?_rfl=de
+https://www.unc.edu/
+https://cursor.com/
+https://moodle.com/
+https://www.istockphoto.com/de

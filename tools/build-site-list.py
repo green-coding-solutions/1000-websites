@@ -111,6 +111,15 @@ LOGIN_HOST = re.compile(r'^(login|signin|auth|sso|accounts?|id|idp)\.', re.I)
 # Consent gates that a site redirects to on another host, with a session in the URL.
 CONSENT_HOST = re.compile(r'^(consent\.|myprivacy\.)', re.I)
 GEO_TITLE = re.compile(r'(not|un)available in your (region|country|location)', re.I)
+# Final URLs that say the site turned the visitor away for their country:
+# rakuten.com's /geogating/sorry, pandora.com's /restricted, peacocktv.com's
+# /unavailable, betano.pe's /myaccount/ban/country-...
+GEO_PATH = re.compile(r'/(geogating|geo-?block\w*|restricted|unavailable|not-?available|country-?block\w*|ban/country)\b', re.I)
+# Query keys that hold a session or a one-time token. A final URL with one is
+# not a page a later run can load again: weibo.com's visitor system adds _rand
+# and the user agent, seznam.cz a cwtkn, nature.com a code after its cookie
+# check failed for a client without cookies.
+SESSION_PARAMS = {'_rand', 'cwtkn', 'code', 'token', 'sid', 'session', 'sessionid', 'ticket', 'nonce'}
 
 AUDIT_FIELDS = ['tranco_rank', 'domain', 'crux_origin', 'crux_bucket', 'check_verdict',
                 'check_detail', 'final_url', 'measured_url', 'title', 'adult_signals',
@@ -386,6 +395,19 @@ def clean_url(url):
     return urlunsplit((parts.scheme, parts.netloc, path, query, '')), notes
 
 
+def has_session(url):
+    keys = {k.lower() for k, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True)}
+    return bool(keys & SESSION_PARAMS)
+
+
+def geo_blocked(final_url, title):
+    if GEO_TITLE.search(title or ''):
+        return 'the title says the site is not available here'
+    if final_url and GEO_PATH.search(urlsplit(final_url).path):
+        return f'the site redirects to {urlsplit(final_url).path}'
+    return ''
+
+
 def read_overrides(path, allowed):
     out = {}
     if not path or not Path(path).is_file():
@@ -434,6 +456,7 @@ def cmd_build(args):
     checked, check_meta = read_check_csvs(args.check_csv)
     adult_over = read_overrides(args.adult_overrides, ('porn', 'adult', 'no'))
     endpoint_over = read_overrides(args.endpoint_overrides, ('exclude', 'flag'))
+    measure_over = read_overrides(args.measure_overrides, ('exclude',))
 
     # Candidates: CrUX-matched Tranco domains, in Tranco order, up to the last one checked.
     cands = []
@@ -483,8 +506,10 @@ def cmd_build(args):
             # The gate's URL holds a session, so a later run would load a stale one.
             measured = c['crux_origin'] + '/'
             flags.append('consent gate on another host, the origin is listed instead')
-        if GEO_TITLE.search(chk.get('title', '')):
-            flags.append('geo-blocked: the title says the site is not available here')
+        elif final_url and has_session(final_url):
+            measured = c['crux_origin'] + '/'
+            flags.append('session or token in the URL, the origin is listed instead')
+        geo = geo_blocked(final_url, chk.get('title', ''))
         path = urlsplit(final_url).path if final_url else ''
         if host and (LOGIN_HOST.match(host) or LOGIN_PATH.search(path)
                      or re.search(r'\b(log ?in|sign ?in)\b', chk.get('title', ''), re.I)):
@@ -501,10 +526,15 @@ def cmd_build(args):
         ep = endpoint_over.get(c['domain'])
         if ep:
             flags.append(f'endpoint, {ep[0]}: {ep[1]}')
+        mo = measure_over.get(c['domain'])
         if verdict != 'ok':
             reason = f'check: {verdict}' + (f' ({chk.get("detail")})' if chk.get('detail') else '')
         elif ep and ep[0] == 'exclude':
             reason = f'not a website: {ep[1]}'
+        elif geo:
+            reason = f'geo-blocked: {geo}'
+        elif mo:
+            reason = f'not measurable: {mo[1]}'
         if not reason:
             if c['domain'] in adult_over:
                 decision, why = adult_over[c['domain']]
@@ -554,9 +584,9 @@ def cmd_build(args):
             return 3
 
     write_audit(args.audit, rows)
-    write_list(args, rows, tranco_meta, check_meta,
-               {'tranco': tranco_path, 'crux': crux_path, 'ut1': ut1_path, 'oisd': oisd_path},
-               answers, len(cands))
+    src = sources_block(args, tranco_meta,
+                        {'tranco': tranco_path, 'crux': crux_path, 'ut1': ut1_path, 'oisd': oisd_path}, answers)
+    write_list(args, rows, src, check_meta, len(cands), measure_over)
     print(f'wrote {rel(args.out)} ({position} sites) and {rel(args.audit)} ({len(rows)} candidates)',
           file=sys.stderr)
     return 0
@@ -569,52 +599,11 @@ def write_audit(path, rows):
         w.writerows(rows)
 
 
-def write_list(args, rows, tranco_meta, check_meta, sources, answers, n_cands):
-    chosen = [r for r in rows if r['included'] == 'yes']
-    last_rank = chosen[-1]['tranco_rank'] if chosen else 0
-    scope = [r for r in rows if r['tranco_rank'] <= last_rank]
-    unmatched = last_rank - len(scope)
-    drop = Counter()
-    verdicts = Counter()
-    for r in scope:
-        reason = r['excluded_reason']
-        if reason.startswith('check: '):
-            drop['check'] += 1
-            verdicts[r['check_verdict']] += 1
-        elif reason.startswith('not a website'):
-            drop['endpoint'] += 1
-        elif reason == 'adult: porn':
-            drop['porn'] += 1
-        elif reason == 'adult: not porn':
-            drop['adult'] += 1
-        elif reason.startswith('duplicate'):
-            drop['dup'] += 1
-        elif reason == 'adult: undecided':
-            drop['undecided'] += 1
-    by_title = [r for r in scope if r['adult_reason'].startswith('by title')]
-    endpoints = [r for r in scope if 'endpoint, ' in r['flags']]
-    flagged_endpoints = [r for r in chosen if 'endpoint, flag' in r['flags']]
-    logins = [r for r in chosen if 'login page' in r['flags']]
-    other = [r for r in chosen if 'other domain' in r['flags']]
-    trimmed = [r for r in chosen if 'removed' in r['flags']]
-    consent = [r for r in chosen if 'consent gate' in r['flags']]
-    geo = [r for r in chosen if 'geo-blocked' in r['flags']]
+def sources_block(args, tranco_meta, sources, answers):
+    """The Sources lines of the list header."""
     dns_dates = sorted({v.get('date', '') for v in answers.values()} - {''})
     cfg = tranco_meta.get('configuration', {})
-    check_days = sorted({f'{w:%Y-%m-%d}' for _, w, _ in check_meta})
-
-    def para(text, indent=''):
-        hang = indent + ('   ' if re.match(r'\d\. ', text) else '')
-        return '\n'.join(textwrap.wrap(text, 78, initial_indent='# ' + indent,
-                                       subsequent_indent='# ' + hang,
-                                       break_on_hyphens=False, break_long_words=False))
-
-    decided_no = sum(1 for r in by_title if r['adult_decision'] == 'no')
-    parts = [
-        para(f'The {len(chosen)} most popular websites in Tranco list {args.list_id} that a '
-             f'benchmark run can measure, without adult sites. One URL per line, in Tranco '
-             f'order, for tools/submit.py --url-file and bot-wall-check/check.py.'),
-        '#',
+    return [
         '# Sources',
         f"#   Ranking   Tranco list {args.list_id}, created {tranco_meta.get('created_on', '?')[:10]},",
         f"#             providers {', '.join(cfg.get('providers', []))},",
@@ -635,6 +624,58 @@ def write_list(args, rows, tranco_meta, check_meta, sources, answers, n_cands):
         f"#             OISD nsfw, downloaded {file_date(sources['oisd'])}",
         f'#             {OISD_URL}',
         '#             the RTA label RTA-5042-1996-1400-1577-RTA in the page check.py fetched',
+    ]
+
+
+def write_list(args, rows, src_lines, check_meta, n_cands, measure_over, built=None, built_on=None):
+    chosen = [r for r in rows if r['included'] == 'yes']
+    last_rank = chosen[-1]['tranco_rank'] if chosen else 0
+    scope = [r for r in rows if r['tranco_rank'] <= last_rank]
+    unmatched = last_rank - len(scope)
+    drop = Counter()
+    verdicts = Counter()
+    for r in scope:
+        reason = r['excluded_reason']
+        if reason.startswith('check: '):
+            drop['check'] += 1
+            verdicts[r['check_verdict']] += 1
+        elif reason.startswith('not a website'):
+            drop['endpoint'] += 1
+        elif reason.startswith('geo-blocked'):
+            drop['geo'] += 1
+        elif reason.startswith('not measurable'):
+            drop['measure'] += 1
+        elif reason == 'adult: porn':
+            drop['porn'] += 1
+        elif reason == 'adult: not porn':
+            drop['adult'] += 1
+        elif reason.startswith('duplicate'):
+            drop['dup'] += 1
+        elif reason == 'adult: undecided':
+            drop['undecided'] += 1
+    by_title = [r for r in scope if r['adult_reason'].startswith('by title')]
+    endpoints = [r for r in scope if 'endpoint, ' in r['flags']]
+    flagged_endpoints = [r for r in chosen if 'endpoint, flag' in r['flags']]
+    logins = [r for r in chosen if 'login page' in r['flags']]
+    other = [r for r in chosen if 'other domain' in r['flags']]
+    trimmed = [r for r in chosen if 'removed' in r['flags']]
+    consent = [r for r in chosen if 'consent gate' in r['flags']]
+    session = [r for r in chosen if 'session or token' in r['flags']]
+    check_days = sorted({f'{w:%Y-%m-%d}' for _, w, _ in check_meta})
+
+    def para(text, indent=''):
+        hang = indent + ('   ' if re.match(r'\d\. ', text) else '')
+        return '\n'.join(textwrap.wrap(text, 78, initial_indent='# ' + indent,
+                                       subsequent_indent='# ' + hang,
+                                       break_on_hyphens=False, break_long_words=False))
+
+    decided_no = sum(1 for r in by_title if r['adult_decision'] == 'no')
+    parts = [
+        para(f'The {len(chosen)} most popular websites in Tranco list {args.list_id} that a '
+             f'benchmark run can measure, without adult sites. One URL per line, in Tranco '
+             f'order, for tools/submit.py --url-file and bot-wall-check/check.py.'),
+        '#',
+        *src_lines,
         '#',
         '# The rule',
         para('A Tranco domain d is taken if its homepage is a website, a run can measure it, it '
@@ -645,8 +686,10 @@ def write_list(args, rows, tranco_meta, check_meta, sources, answers, n_cands):
         para('2. Measurable means bot-wall-check/check.py gave that origin the verdict ok. Its '
              'final URL after redirects is what is listed, so the measured load starts without '
              'a redirect. A query made only of tracking parameters is removed, and so is a '
-             'fragment. A site that redirects to a consent gate on another host, with a session '
-             'in the URL, is listed by its origin instead.', '  '),
+             'fragment. A site that redirects to a consent gate on another host, or to a URL '
+             'with a session or a one-time token in its query, is listed by its origin instead. '
+             'A site that turns the visitor away for their country, by its title or by the path '
+             'it redirects to, is left out.', '  '),
         para('3. Adult was decided by four signals. These are the family resolver against the '
              'malware resolver, UT1, OISD and the RTA label. No signal means not adult and all '
              'four mean porn. Every site they disagreed on was decided by its title and domain, '
@@ -657,6 +700,11 @@ def write_list(args, rows, tranco_meta, check_meta, sources, answers, n_cands):
              'out, as listed in tools/endpoint-overrides.csv.', '  '),
         para('5. Two domains whose final URL has the same host count once, at the better '
              'Tranco rank.', '  '),
+        para('6. Sites that the benchmark runs themselves could not measure are left out, as '
+             'listed with the evidence in tools/measure-overrides.csv. These are proxy errors '
+             'and bot walls in every visit on the measuring machine, country blocks that the '
+             'rule above does not see, pages that are not a website and second domains of a '
+             'site already on the list.', '  '),
         '#',
         para(f"The bot-wall check ran on {', '.join(check_days)} and left from "
              f'{args.check_network}. Bot managers treat addresses differently, so check again '
@@ -677,6 +725,8 @@ def write_list(args, rows, tranco_meta, check_meta, sources, answers, n_cands):
         parts.append(f'#         {v:5d} {k}')
     parts += [
         f"#   {drop['endpoint']:5d} not a website although the check said ok (connectivity checks and the like)",
+        f"#   {drop['geo']:5d} geo-blocked, by title or by the path the site redirects to",
+        f"#   {drop['measure']:5d} not measurable in the benchmark runs, from tools/measure-overrides.csv",
         f"#   {drop['porn']:5d} porn",
         f"#   {drop['adult']:5d} adult sites that are not porn",
         f"#   {drop['dup']:5d} duplicates of a better-ranked domain's final host",
@@ -694,7 +744,7 @@ def write_list(args, rows, tranco_meta, check_meta, sources, answers, n_cands):
         f'#   {len(other):5d} final URLs on another domain than the Tranco one',
         f'#   {len(trimmed):5d} final URLs with a tracking query or a fragment removed',
         f'#   {len(consent):5d} consent gates on another host, listed by their origin',
-        f'#   {len(geo):5d} pages whose title says the site is not available here',
+        f'#   {len(session):5d} final URLs with a session or a token, listed by their origin',
         f'#   {len(flagged_endpoints):5d} flagged endpoints',
     ]
     if endpoints:
@@ -705,6 +755,12 @@ def write_list(args, rows, tranco_meta, check_meta, sources, answers, n_cands):
             done = {'exclude': 'excluded', 'flag': 'flagged'}[decision]
             parts.append(f"#   {r['domain']} (check verdict {r['check_verdict']}, {done})")
             parts.append(para(why, '      '))
+    measured_out = [r for r in scope if r['excluded_reason'].startswith('not measurable')]
+    if measured_out:
+        parts += ['#', '# Not measurable in the benchmark runs, from tools/measure-overrides.csv.']
+        for r in measured_out:
+            parts.append(f"#   {r['domain']}")
+            parts.append(para(r['excluded_reason'][len('not measurable: '):], '      '))
     parts += [
         '#',
         para(f'The {len(rows) - len(scope)} candidates checked beyond rank {last_rank} are the '
@@ -716,7 +772,7 @@ def write_list(args, rows, tranco_meta, check_meta, sources, answers, n_cands):
              'and the resolvers change daily, so a fresh cache can decide a few sites '
              'differently.'),
         '#',
-        f'# Built {datetime.date.today().isoformat()} with these commands.',
+        f'# Built {built_on or datetime.date.today().isoformat()} with these commands.',
         f'#   tools/build-site-list.py check --list-id {args.list_id} '
         f'--crux-month {args.crux_month} --candidates {n_cands}',
         f'#   tools/build-site-list.py build --list-id {args.list_id} '
@@ -725,10 +781,102 @@ def write_list(args, rows, tranco_meta, check_meta, sources, answers, n_cands):
     for p_, _, _ in check_meta:
         parts.append(f'#       --check-csv {rel(p_)} \\')
     parts.append(f"#       --check-network '{args.check_network}'")
+    if built:
+        parts += ['#', *built]
     with Path(args.out).open('w', encoding='utf-8') as f:
         f.write('\n'.join(parts) + '\n\n')
         for r in chosen:
             f.write(r['measured_url'] + '\n')
+
+
+# --- refill ----------------------------------------------------------------------
+
+def cmd_refill(args):
+    """Apply the rules again to the candidates of an earlier build and refill
+    the list from its reserve, without downloading anything.
+
+    The adult decisions, the check verdicts and the endpoints stay as the
+    audit CSV recorded them, because UT1, OISD and the resolvers change daily
+    and a new download would decide a few sites differently. What is applied
+    again: the session URLs, the country blocks, tools/measure-overrides.csv
+    and the duplicates. The Sources lines of the header come from the list
+    file as it is.
+    """
+    measure_over = read_overrides(args.measure_overrides, ('exclude',))
+    with Path(args.audit).open(encoding='utf-8', newline='') as f:
+        rows = list(csv.DictReader(f))
+    for r in rows:
+        r['tranco_rank'] = int(r['tranco_rank'])
+    old_text = Path(args.out).read_text(encoding='utf-8')
+    lines = old_text.splitlines()
+    i0 = lines.index('# Sources')
+    i1 = next(i for i in range(i0, len(lines)) if lines[i] == '# The rule') - 1
+    src_lines = lines[i0:i1]
+    m = re.search(r'^# Built (\d{4}-\d{2}-\d{2}) with these commands', old_text, re.M)
+    built_on = m.group(1) if m else None
+    old_list = [line for line in lines if line and not line.startswith('#')]
+
+    unknown = set(measure_over) - {r['domain'] for r in rows}
+    if unknown:
+        sys.exit(f'{args.measure_overrides}: not in {args.audit}: {", ".join(sorted(unknown))}')
+    redo = ('', 'reserve', 'duplicate', 'geo-blocked', 'not measurable')
+    seen_hosts, position = {}, 0
+    for r in rows:
+        reason = r['excluded_reason']
+        if r['check_verdict'] != 'ok' or not any(reason.startswith(k) for k in redo if k) and reason:
+            continue
+        if r['adult_decision'] in ('porn', 'adult', 'undecided'):
+            continue
+        flags = [f for f in r['flags'].split(' | ') if f and not f.startswith('geo-blocked')
+                 and not f.startswith('session or token')]
+        measured = clean_url(r['final_url'])[0] if r['final_url'] else ''
+        if any(f.startswith('consent gate') for f in flags):
+            measured = r['crux_origin'] + '/'
+        elif r['final_url'] and has_session(r['final_url']):
+            measured = r['crux_origin'] + '/'
+            flags.append('session or token in the URL, the origin is listed instead')
+        r['measured_url'], r['flags'] = measured, ' | '.join(flags)
+        r['dup_of'], r['included'], r['list_position'] = '', 'no', ''
+        geo = geo_blocked(r['final_url'], r['title'])
+        mo = measure_over.get(r['domain'])
+        reason = ''
+        if geo:
+            reason = f'geo-blocked: {geo}'
+        elif mo:
+            reason = f'not measurable: {mo[1]}'
+        else:
+            key = host_of(measured)
+            if key in seen_hosts:
+                r['dup_of'] = seen_hosts[key]
+                reason = f'duplicate: same final host {key} as {seen_hosts[key]}'
+            else:
+                seen_hosts[key] = r['domain']
+        if not reason and position < args.count:
+            position += 1
+            r['included'], r['list_position'] = 'yes', position
+        elif not reason:
+            reason = 'reserve: beyond the first count survivors'
+        r['excluded_reason'] = reason
+    if position < args.count:
+        sys.exit(f'only {position} of {args.count} sites survive, the reserve is used up')
+
+    _, check_meta = read_check_csvs(args.check_csv)
+    today = datetime.date.today().isoformat()
+    built = [f'# Refilled {today} from sites_tranco_candidates.csv, without new downloads.',
+             f'#   tools/build-site-list.py refill --count {args.count} \\']
+    built += [f'#       --check-csv {rel(p_)} \\' for p_, _, _ in check_meta]
+    built.append(f"#       --check-network '{args.check_network}'")
+    write_audit(args.audit, rows)
+    write_list(args, rows, src_lines, check_meta, len(rows), measure_over, built=built, built_on=built_on)
+    new_list = [r['measured_url'] for r in rows if r['included'] == 'yes']
+    gone = [u for u in old_list if u not in new_list]
+    added = [u for u in new_list if u not in old_list]
+    print(f'wrote {rel(args.out)} ({position} sites): {len(gone)} out, {len(added)} in', file=sys.stderr)
+    for u in gone:
+        print(f'  - {u}', file=sys.stderr)
+    for u in added:
+        print(f'  + {u}', file=sys.stderr)
+    return 0
 
 
 # --- main ----------------------------------------------------------------------
@@ -761,6 +909,7 @@ def main():
     b.add_argument('--count', type=int, default=1000)
     b.add_argument('--adult-overrides', default=str(HERE / 'adult-overrides.csv'))
     b.add_argument('--endpoint-overrides', default=str(HERE / 'endpoint-overrides.csv'))
+    b.add_argument('--measure-overrides', default=str(HERE / 'measure-overrides.csv'))
     b.add_argument('--out', default=str(REPO / 'sites_tranco_top1000.txt'))
     b.add_argument('--audit', default=str(REPO / 'sites_tranco_candidates.csv'))
     b.add_argument('--refresh-dns', action='store_true', help='ask the resolvers again')
@@ -768,8 +917,17 @@ def main():
                    help='write the files although some adult decisions are missing')
     b.add_argument('--allow-short', action='store_true',
                    help='write the files although fewer than --count sites survive')
+    r = sub.add_parser('refill', help='apply the rules again to the audit CSV and refill from its reserve')
+    r.add_argument('--list-id', default='JZW4Y', help='Tranco list ID (default JZW4Y)')
+    r.add_argument('--crux-month', default='202610', help='CrUX month as YYYYMM (default 202610)')
+    r.add_argument('--check-csv', action='append', required=True, help='the check CSVs of the build, repeatable')
+    r.add_argument('--check-network', default='an unrecorded network')
+    r.add_argument('--count', type=int, default=1000)
+    r.add_argument('--measure-overrides', default=str(HERE / 'measure-overrides.csv'))
+    r.add_argument('--out', default=str(REPO / 'sites_tranco_top1000.txt'))
+    r.add_argument('--audit', default=str(REPO / 'sites_tranco_candidates.csv'))
     args = p.parse_args()
-    return cmd_check(args) if args.cmd == 'check' else cmd_build(args)
+    return {'check': cmd_check, 'build': cmd_build, 'refill': cmd_refill}[args.cmd](args)
 
 
 if __name__ == '__main__':
