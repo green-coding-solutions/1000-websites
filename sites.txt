@@ -1,12 +1,18 @@
-# Ten sites for a first sweep: three chosen by hand, seven of the most-visited
+# Sites for a first sweep: three chosen by hand, eleven of the most-visited
 # sites in Germany. One URL per line, for tools/submit.py --url-file sites.txt.
 #
-# The seven are all in the top-1000 bucket of the Chrome UX Report list for
+# The eleven are all in the top-1000 bucket of the Chrome UX Report list for
 # Germany (August 2026) and were picked for spread: news, portals, shopping,
-# classifieds, reference. Every URL returns HTTP 200 to exactly the curl call in
-# parrot/common/check-url.sh. That ruled out ebay.de, idealo.de, mediamarkt.de,
-# mobile.de and wetteronline.de, which answer that call with 403, so a Parrot
-# run on them would stop at the reachability check.
+# classifieds, weather, reference. Every URL passes parrot/common/check-url.sh
+# through squid.
+#
+# mobile.de is as popular and is left out. It rejects requests that reach it
+# over HTTP/1.1, which is all squid speaks to origin servers, so through squid
+# it answers curl and both browsers with 403 "Zugriff verweigert" and a run
+# would measure that page. ebay.de and amazon.de are in, but check what their
+# runs rendered: through squid, ebay.de once served Parrot's Chrome its error
+# page, and amazon.de's warmup twice re-requested its page from squid's cache
+# about 270 times instead of rendering it.
 #
 # URLs are written in their final form, so no redirect is part of the measured
 # load. The exception is ribalba.de, see its line.
@@ -20,5 +26,9 @@ https://www.bild.de
 https://www.t-online.de
 https://web.de
 https://www.amazon.de
+https://www.ebay.de
+https://www.idealo.de
+https://www.mediamarkt.de
 https://www.kleinanzeigen.de
+https://www.wetteronline.de
 https://de.wikipedia.org/wiki/Wikipedia:Hauptseite
