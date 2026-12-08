@@ -59,22 +59,22 @@
 #   bot-wall-check/results/tranco-JZW4Y-crux-202610-1-2000-20261125-144433.csv
 #     2000 origins, started 2026-11-25 14:44
 #
-# From Tranco rank 1 to 2381, the rank of the last site here, these are the counts.
-#    2381 Tranco domains
-#     992 without a homepage origin in CrUX
-#    1389 candidates, of which these are left out
-#     189 check verdict not ok
+# From Tranco rank 1 to 2397, the rank of the last site here, these are the counts.
+#    2397 Tranco domains
+#     999 without a homepage origin in CrUX
+#    1398 candidates, of which these are left out
+#     191 check verdict not ok
 #            68 challenge
-#            51 blocked
+#            52 blocked
 #            24 suspect
 #            22 error
 #             9 no-website
 #             7 no-homepage
 #             5 proxy-error
-#             3 server-error
+#             4 server-error
 #       0 not a website although the check said ok (connectivity checks and the like)
 #       5 geo-blocked, by title or by the path the site redirects to
-#      22 not measurable in the benchmark runs, from tools/measure-overrides.csv
+#      29 not measurable in the benchmark runs, from tools/measure-overrides.csv
 #     135 porn
 #      15 adult sites that are not porn
 #      23 duplicates of a better-ranked domain's final host
@@ -106,6 +106,8 @@
 #       robot)
 #   temu.com
 #       Bot wall in every visit on machine 15 (Security verification captcha)
+#   target.com
+#       Bot wall in every visit on machine 15 (Press & hold captcha)
 #   avito.ru
 #       Bot wall in every visit on machine 15 (Доступ ограничен: проблема с
 #       IP)
@@ -121,14 +123,23 @@
 #       Not a website: a Domain Information page of ad-serving infrastructure
 #   ay267.com
 #       Not a website: a Domain Information page of ad-serving infrastructure
+#   makemytrip.com
+#       The page never loads on machine 15 (Waiting for www.makemytrip.com) in
+#       November and on 2026-12-01
 #   sahibinden.com
 #       Geo-blocked: a login form that says sahibinden.com needs a sign-in
 #       from outside Turkey
 #   beboo.ru
 #       Bot wall in every visit on machine 15 (DDoS-Guard check that never
 #       finishes)
+#   cdiscount.com
+#       The page never loads on machine 15 (grey blank page) in November and
+#       on 2026-12-01
 #   fastdl.app
 #       Proxy error in every visit on machine 15 (squid: TLS connect failed)
+#   psychologytoday.com
+#       Bot wall in every visit on machine 15 (Anubis challenge page "We'll be
+#       right back")
 #   piccoma.com
 #       Geo-blocked: a modal says the service is not available from outside
 #       Japan
@@ -155,10 +166,17 @@
 #   filmyfly.army
 #       Proxy error in every visit on machine 15 (squid: the requested URL
 #       could not be retrieved)
+#   vmware.com
+#       Blank page in every visit on machine 15 in November and on 2026-12-01
 #   jamanetwork.com
 #       Bot wall in every visit on machine 15 (Cloudflare Just a moment)
+#   broadcom.com
+#       Blank page in every visit on machine 15 in November and on 2026-12-01
+#   1688.com
+#       Login wall on machine 15 on 2026-12-01 (Taobao sign-in page instead of
+#       the home page)
 #
-# The 611 candidates checked beyond rank 2381 are the reserve to refill from.
+# The 602 candidates checked beyond rank 2397 are the reserve to refill from.
 # Every candidate and the reason it is in or out are in
 # sites_tranco_candidates.csv.
 #
@@ -173,7 +191,7 @@
 #       --check-csv bot-wall-check/results/tranco-JZW4Y-crux-202610-1-2000-20261125-144433.csv \
 #       --check-network '87.159.187.204 (AS3320 Deutsche Telekom AG, DE)'
 #
-# Refilled 2026-12-01 from sites_tranco_candidates.csv, without new downloads.
+# Refilled 2026-12-08 from sites_tranco_candidates.csv, without new downloads.
 #   tools/build-site-list.py refill --count 1000 \
 #       --check-csv bot-wall-check/results/tranco-JZW4Y-crux-202610-1-2000-20261125-144433.csv \
 #       --check-network '87.159.187.204 (AS3320 Deutsche Telekom AG, DE)'
@@ -409,7 +427,6 @@ https://www.uol.com.br/
 https://www.wix.com/
 https://supercell.com/
 https://www.dreamhost.com/
-https://www.target.com/
 https://www.mdpi.com/
 https://jquery.com/
 https://www.digitalocean.com/
@@ -697,7 +714,6 @@ https://www.bilibili.tv/
 https://www.cnnbrasil.com.br/
 https://www.ftc.gov/
 https://www.fanfiction.net/
-https://www.makemytrip.com/
 https://www.ixl.com/
 https://divar.ir/
 https://www.poste.it/
@@ -718,7 +734,6 @@ https://actu.fr/
 https://litnet.com/
 https://www.futbin.com/
 https://www.ilfattoquotidiano.it/
-https://www.cdiscount.com/
 https://www.wisc.edu/
 https://www.mundodeportivo.com/
 https://tabor.ru/
@@ -841,7 +856,6 @@ https://www.croxyproxy.com/
 https://trilltrill.jp/
 https://www.zearn.org/
 https://www.librus.pl/
-https://www.psychologytoday.com/us
 https://sinoptik.ua/
 https://www.acm.org/
 https://crn77.com/
@@ -931,7 +945,6 @@ https://www.tawk.to/
 https://www.telefonica.de/
 https://www.akamai.com/de
 https://www.nhs.uk/
-https://www.vmware.com/
 https://home.pl/
 https://www.hover.com/
 https://www.hostpoint.ch/
@@ -1005,7 +1018,6 @@ https://de.trip.com/?locale=de-de
 https://www.crowdstrike.com/en-us/
 https://pos.toasttab.com/
 https://www.elegantthemes.com/
-https://www.broadcom.com/
 https://www.wechat.com/en
 https://matterport.com/
 https://www.semanticscholar.org/
@@ -1166,7 +1178,6 @@ https://www.orange.fr/portail
 https://www.meituan.com/
 https://www.colorado.edu/
 https://www.inmotionhosting.com/?currency=EUR
-https://www.1688.com/
 https://www.dondominio.com/en/
 https://www.ynet.co.il/home/0,7340,L-8,00.html
 https://www.oricon.co.jp/
@@ -1178,3 +1189,10 @@ https://www.unc.edu/
 https://cursor.com/
 https://moodle.com/
 https://www.istockphoto.com/de
+https://www.home-assistant.io/
+https://www.arizona.edu/
+https://www.rollingstone.com/
+https://nextdoor.com/
+https://global.techradar.com/de-de
+https://www.nejm.org/
+https://www.sogou.com/

@@ -8,6 +8,12 @@
 # banner-scan/results/screenshot-review-20261130/findings.csv (not committed).
 # Sites that failed in one visit and loaded in another are not here. Their
 # failed visits are left out of the analysis instead.
+#
+# The rows after dpboss.tax come from the check batches check1201-01 to 03 on
+# machine 15 on 2026-12-01 (one round), which measured again the sites that
+# failed in one November round, and the 30 sites of the first refill. These
+# showed the same blank page or wall in every visit of both months, except
+# 1688.com, which was new.
 domain,decision,reason
 7hyy.com,exclude,Proxy error in every visit on machine 15 (squid: the requested URL could not be retrieved)
 isaidub.green,exclude,Proxy error in every visit on machine 15 (squid: the requested URL could not be retrieved)
@@ -31,3 +37,10 @@ luugy.com,exclude,Not a website: a Domain Information page of ad-serving infrast
 ay267.com,exclude,Not a website: a Domain Information page of ad-serving infrastructure
 jra.jp,exclude,Same site as jra.go.jp: the same page as www.jra.go.jp
 dpboss.tax,exclude,Same site as dpbossss.com: dpbossnet.me redirects to dpbossss.com at visit time
+broadcom.com,exclude,Blank page in every visit on machine 15 in November and on 2026-12-01
+vmware.com,exclude,Blank page in every visit on machine 15 in November and on 2026-12-01
+makemytrip.com,exclude,The page never loads on machine 15 (Waiting for www.makemytrip.com) in November and on 2026-12-01
+cdiscount.com,exclude,The page never loads on machine 15 (grey blank page) in November and on 2026-12-01
+psychologytoday.com,exclude,Bot wall in every visit on machine 15 (Anubis challenge page "We'll be right back")
+target.com,exclude,Bot wall in every visit on machine 15 (Press & hold captcha)
+1688.com,exclude,Login wall on machine 15 on 2026-12-01 (Taobao sign-in page instead of the home page)
