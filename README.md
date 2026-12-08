@@ -504,6 +504,87 @@ there as ok, cookie banner, bot wall, error page, blank or other, then export
 the tagged URLs as a list and feed it to `tools/batch.py generate` for a
 remeasurement. See `screenshot-server/README.md`.
 
+### The Playwright twin: the same visits in GMT's Playwright setup
+
+`tools/batch.py generate --driver playwright` writes `playwright/batches/<name>-NN.yml`
+next to `parrot/batches/<name>-NN.yml`. The twin has the same sites, visits,
+order, click coordinates and click times, checked visit by visit for all 29
+`tranco1000` batches (2138 visits). It runs in GMT's own Playwright setup,
+`templates/partials/gmt-playwright-with-cache.yml`, with one headless Firefox
+for the whole run, and `playwright/batch-site.js` does each visit in the stages
+of the Parrot batches, with the same names and the same phase deadlines (33 s
+visit, 7 s scroll, both from `common/phase-clock.sh`).
+
+```bash
+tools/batch.py generate sites_tranco_top1000.txt --name tranco1000 \
+  --clicks sites_tranco_clicks.csv --driver playwright
+
+tools/batch.py submit playwright/batches/tranco1000-*.yml \
+  --screenshot-url https://shots.example.org/upload
+
+# after both drivers ran: which visits show something else in Playwright
+tools/compare-drivers.py --name tranco1000 --clicks sites_tranco_clicks.csv \
+  --out driver-compare/tranco1000
+```
+
+How a visit is mapped onto Playwright:
+
+* **A fresh context is the fresh profile.** Every visit gets a new browser
+  context, so no cookies, storage or HTTP cache of an earlier visit. The warmup
+  runs in a context of its own with the same clicks.
+* **The geometry is Parrot's page.** The viewport is 1440x815, the page area of
+  Parrot's 1440x900 window below its 85 px of toolbar. A click that
+  `find-clicks.py` found at screen x,y goes to page x,y-85, with Parrot's timing
+  of move, 0.3 s, press, 0.1 s, release and 1.5 s between two clicks.
+* **The wheel is Parrot's wheel.** One X wheel tick scrolled Parrot's Firefox
+  155 by 138 px (measured on wikipedia.org, github.com, bbc.com and pypi.org on
+  2026-12-08), so each of the 25 ticks is `mouse.wheel(0, 138)`. The ticks are
+  sent on their schedule and not awaited, because an awaited `mouse.wheel` waits
+  for the page and vimeo.com's 25 ticks took 14 to 17 s that way.
+* **Nothing throws.** A Playwright command that throws fails the whole GMT run.
+  Every stage catches its errors and reports them in the visit's `RESULT` note,
+  in the format of `batch-site.sh`.
+* **The Playwright side also says what the page shows.** After each visit it
+  runs `banner-scan/detect.js` in the page and writes a `STATE` note with the
+  HTTP status, the final URL, `navigator.webdriver` and the detector's verdict
+  (banner, none, bot wall, blank). Parrot cannot look into its page, so its side
+  of the comparison is the screenshot and the `RESULT` note.
+
+What differs, read from the image `mcr.microsoft.com/playwright:v1.65.1-noble`
+on 2026-12-08:
+
+* **The browser.** Playwright 1.65.1 ships its own patched Firefox 159.0,
+  headless. Parrot runs Mozilla's Firefox 155.0.1 headful in an Xvfb.
+* **Pages are told they are automated.** `navigator.webdriver` is `true` under
+  Playwright and `false` under Parrot.
+* **Playwright's `playwright.cfg` changes the browser's defaults.** It points
+  Remote Settings at a dummy server, so no visit downloads the 33 MB that
+  Parrot's template profile syncs once per run. It also turns off Safe
+  Browsing, sets `network.cookie.cookieBehavior` to 4 (Parrot's Firefox keeps
+  the default 5, Total Cookie Protection), sets
+  `privacy.trackingprotection.enabled` to false and keeps cross-site iframes in
+  the page's process (`fission.webContentIsolationStrategy` 0).
+* **Fonts and rendering.** The two images have different fonts, so a banner
+  can be laid out a few pixels apart. On vimeo.com the "Reject all" button sat
+  7 px lower in Playwright and the click still hit it.
+
+`tools/compare-drivers.py` pairs every visit of a Parrot batch with the same
+visit of its twin (the newest run of each) and flags a visit when one driver
+failed and the other did not, when Playwright got a bot wall, a blank page or
+another host, when Playwright shows no banner where the click finder saw one,
+when a banner is still there in Playwright after the accept or reject clicks, or
+when the two screenshots differ by more than a threshold. It writes
+`visits.csv`, `sites.csv` (does any visit of a site differ) and `review.html`
+with the flagged pairs first. A carousel, a video or a rotating ad differ
+between any two loads, so the screenshot flag is a candidate for the eye check
+and not a finding.
+
+A local smoke test on 2026-12-08 with vimeo.com, home-assistant.io and
+rollingstone.com (7 visits per driver) ended with every visit `ok` in both. The
+Playwright reject on vimeo.com left the banner open in one of two GMT runs and
+in none of four further tries, so single visits of a site can differ by click
+timing alone.
+
 ### The site list
 
 `sites_tranco_top1000.txt` is the 1000 most popular sites in Tranco list JZW4Y
@@ -532,6 +613,10 @@ parrot/firefox/*.parrot         the same three for Firefox, used by the batches
 parrot/firefox/consent-o-matic-1.1.5.xpi
                                 the pinned consent add-on for the batches
 parrot/batches/*.yml            generated batch scenarios, see tools/batch.py
+playwright/batches/*.yml        their Playwright twins, the same visits
+playwright/batch-site.js        one Playwright batch visit, the twin of
+                                parrot/common/batch-site.sh
+playwright/flush-notes.sh       hands batch-site.js's notes to GMT
 parrot/common/*.sh              profile setup, proxy CA import, window pinning,
                                 warmup, reachability check, review screenshot,
                                 and for the batches: Firefox policies, the
@@ -545,6 +630,7 @@ screenshot-server/              receives the review screenshots and shows them
                                 in one gallery
 tools/submit.py                 cluster submission for one URL or a list
 tools/batch.py                  generate and submit batch runs
+tools/compare-drivers.py        Parrot batch against its Playwright twin
 tools/build-site-list.py        builds sites_tranco_top1000.txt
 banner-scan/                    cookie banner pre-scan in the batch's Firefox
 ```
@@ -552,6 +638,7 @@ banner-scan/                    cookie banner pre-scan in the batch's Firefox
 `playwright/usage_scenario.yml` pulls its containers from GMT itself via
 `!include-gmt-helper gmt-playwright-with-cache.yml`, and overrides that
 partial's `flow-prepend` to start headless Chromium instead of headless Firefox.
+The Playwright batches keep the partial's headless Firefox.
 
 `parrot/usage_scenario.yml` uses the prebuilt image `ribalba/parrot-browsers:v1`.
 This repository consumes that image, it does not build it: the Dockerfile, the
