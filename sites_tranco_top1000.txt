@@ -53,19 +53,19 @@
 #      country blocks that the rule above does not see, pages that are not a
 #      website and second domains of a site already on the list.
 #
-# The bot-wall check ran on 2026-11-25 and left from 87.159.187.204 (AS3320
-# Deutsche Telekom AG, DE). Bot managers treat addresses differently, so check
-# again from the benchmark machine before a sweep.
+# The bot-wall check ran on 2026-11-25 and left from AS3320 Deutsche Telekom
+# AG, DE. Bot managers treat addresses differently, so check again from the
+# benchmark machine before a sweep.
 #   bot-wall-check/results/tranco-JZW4Y-crux-202610-1-2000-20261125-144433.csv
 #     2000 origins, started 2026-11-25 14:44
 #
-# From Tranco rank 1 to 2397, the rank of the last site here, these are the counts.
-#    2397 Tranco domains
-#     999 without a homepage origin in CrUX
-#    1398 candidates, of which these are left out
-#     191 check verdict not ok
+# From Tranco rank 1 to 2402, the rank of the last site here, these are the counts.
+#    2402 Tranco domains
+#    1001 without a homepage origin in CrUX
+#    1401 candidates, of which these are left out
+#     192 check verdict not ok
 #            68 challenge
-#            52 blocked
+#            53 blocked
 #            24 suspect
 #            22 error
 #             9 no-website
@@ -74,7 +74,7 @@
 #             4 server-error
 #       0 not a website although the check said ok (connectivity checks and the like)
 #       5 geo-blocked, by title or by the path the site redirects to
-#      29 not measurable in the benchmark runs, from tools/measure-overrides.csv
+#      31 not measurable in the benchmark runs, from tools/measure-overrides.csv
 #     135 porn
 #      15 adult sites that are not porn
 #      23 duplicates of a better-ranked domain's final host
@@ -119,6 +119,12 @@
 #       Proxy error in every visit on machine 15 (squid: TLS connect failed)
 #   shopee.co.id
 #       Bot wall in every visit on machine 15 (redirect to /verify/captcha)
+#   douyin.com
+#       Blank page in its only visit on machine 15 in November and on
+#       2026-12-01 (title Mozilla Firefox and still loading)
+#   cricinfo.com
+#       Blank white page after the accept click on machine 15 in November and
+#       on 2026-12-01 and after the reject click in November
 #   luugy.com
 #       Not a website: a Domain Information page of ad-serving infrastructure
 #   ay267.com
@@ -176,7 +182,7 @@
 #       Login wall on machine 15 on 2026-12-01 (Taobao sign-in page instead of
 #       the home page)
 #
-# The 602 candidates checked beyond rank 2397 are the reserve to refill from.
+# The 599 candidates checked beyond rank 2402 are the reserve to refill from.
 # Every candidate and the reason it is in or out are in
 # sites_tranco_candidates.csv.
 #
@@ -189,12 +195,12 @@
 #   tools/build-site-list.py check --list-id JZW4Y --crux-month 202610 --candidates 2000
 #   tools/build-site-list.py build --list-id JZW4Y --crux-month 202610 --count 1000 \
 #       --check-csv bot-wall-check/results/tranco-JZW4Y-crux-202610-1-2000-20261125-144433.csv \
-#       --check-network '87.159.187.204 (AS3320 Deutsche Telekom AG, DE)'
+#       --check-network 'AS3320 Deutsche Telekom AG, DE'
 #
 # Refilled 2026-12-08 from sites_tranco_candidates.csv, without new downloads.
 #   tools/build-site-list.py refill --count 1000 \
 #       --check-csv bot-wall-check/results/tranco-JZW4Y-crux-202610-1-2000-20261125-144433.csv \
-#       --check-network '87.159.187.204 (AS3320 Deutsche Telekom AG, DE)'
+#       --check-network 'AS3320 Deutsche Telekom AG, DE'
 
 https://www.google.com/
 https://www.cloudflare.com/
@@ -626,7 +632,6 @@ https://www.alipay.com/
 https://www.healthline.com/
 https://as.com/
 https://www.hostgator.com.br/
-https://www.douyin.com/
 https://ipinfo.io/
 https://nypost.com/
 https://www.marca.com/
@@ -659,7 +664,6 @@ https://letsencrypt.org/
 https://www.mercadolibre.com.mx/
 https://www.postgresql.org/
 https://www.vivo.com/
-https://www.cricinfo.com/
 https://www.xerox.com/en-us
 https://www.clarin.com/
 https://www.mlb.com/
@@ -1196,3 +1200,5 @@ https://nextdoor.com/
 https://global.techradar.com/de-de
 https://www.nejm.org/
 https://www.sogou.com/
+https://www.cnil.fr/fr
+https://umd.edu/

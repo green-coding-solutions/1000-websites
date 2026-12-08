@@ -14,6 +14,11 @@
 # failed in one November round, and the 30 sites of the first refill. These
 # showed the same blank page or wall in every visit of both months, except
 # 1688.com, which was new.
+#
+# douyin.com and cricinfo.com come from the screenshot review of those check
+# batches on 2026-12-08. douyin.com has one visit and it was blank in both
+# months. cricinfo.com went blank after the accept click in both months, so its
+# consent comparison never had a page to measure.
 domain,decision,reason
 7hyy.com,exclude,Proxy error in every visit on machine 15 (squid: the requested URL could not be retrieved)
 isaidub.green,exclude,Proxy error in every visit on machine 15 (squid: the requested URL could not be retrieved)
@@ -44,3 +49,5 @@ cdiscount.com,exclude,The page never loads on machine 15 (grey blank page) in No
 psychologytoday.com,exclude,Bot wall in every visit on machine 15 (Anubis challenge page "We'll be right back")
 target.com,exclude,Bot wall in every visit on machine 15 (Press & hold captcha)
 1688.com,exclude,Login wall on machine 15 on 2026-12-01 (Taobao sign-in page instead of the home page)
+douyin.com,exclude,Blank page in its only visit on machine 15 in November and on 2026-12-01 (title Mozilla Firefox and still loading)
+cricinfo.com,exclude,Blank white page after the accept click on machine 15 in November and on 2026-12-01 and after the reject click in November
